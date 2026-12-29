@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Build tool: renders the squid into res/photophore.ico ("build.cmd icon").
 #include "squid.h"
 #include <stdio.h>

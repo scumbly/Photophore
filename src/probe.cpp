@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Developer console tool. "probe" is query-only; "probe set RRGGBB [aura|node|ram]" writes.
 #include "lights.h"
 #include <stdio.h>

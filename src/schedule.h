@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Daily "off between" window. Times are minutes after local midnight; the window may cross midnight.
 #pragma once
 #include <windows.h>

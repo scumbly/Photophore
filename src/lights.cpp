@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "lights.h"
 #include <cfgmgr32.h>
 #include <winioctl.h>

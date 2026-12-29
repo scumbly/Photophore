@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "picker.h"
 #include "gdip.h"
 #include <windowsx.h>

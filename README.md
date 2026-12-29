@@ -70,11 +70,11 @@ Other build targets:
 
 ## Credits
 
-Protocol details come from [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) and the
-SignalRGB device plugins. `res/SmbusI801.bin` is the signed SMBus module from
-[PawnIO.Modules](https://github.com/namazso/PawnIO.Modules), used unmodified under the
-[LGPL-2.1](res/SmbusI801-LICENSE.txt).
+Device support is based on [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) by Adam Honse and its
+contributors, with some protocol details from the SignalRGB device plugins. `res/SmbusI801.bin` is the
+signed SMBus module from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules), used unmodified.
 
 ## License
 
-[MIT](LICENSE), except `res/SmbusI801.bin`, which is under the [LGPL-2.1](res/SmbusI801-LICENSE.txt).
+[GPL-2.0-or-later](LICENSE), the same as OpenRGB, except `res/SmbusI801.bin`, which is under the
+[LGPL-2.1](res/SmbusI801-LICENSE.txt). Versions published before this change remain available under MIT.

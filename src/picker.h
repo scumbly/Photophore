@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Honeycomb color picker control: the 127-color hexagon plus greys, white and black.
 // Mouse: click to pick. Keyboard: arrows move, Space or Enter picks.
 #pragma once

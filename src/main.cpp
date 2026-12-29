@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Photophore: one color for every light in this PC. Black is off.
 //
 // The process is a single thread asleep in GetMessage. It wakes for clicks, for

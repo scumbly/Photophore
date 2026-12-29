@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Photophore hardware layer: the three RGB controllers in this specific PC.
 //
 //   1. ASUS Aura USB controller   HID 0B05:19AF   2x ARGB + 2x 12V RGB headers
