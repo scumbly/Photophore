@@ -1,0 +1,3 @@
+#include "resource.h"
+#include <winres.h>
+IDR_SMBUS_MODULE RCDATA "../res/SmbusI801.bin"
