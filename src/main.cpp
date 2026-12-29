@@ -895,7 +895,6 @@ static int RunTray(bool firstRun, bool quiet) {
     g_fieldBrush = CreateSolidBrush(FIELD);
 
     WNDCLASSW wc = {};
-    wc.style = CS_DROPSHADOW;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = g_inst;
     wc.hIcon = LoadIconW(g_inst, MAKEINTRESOURCEW(IDI_APP));

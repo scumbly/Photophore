@@ -4,8 +4,8 @@ IDI_APP ICON "../res/photophore.ico"
 IDR_SMBUS_MODULE RCDATA "../res/SmbusI801.bin"
 1 RT_MANIFEST "photophore.manifest"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,2,0,0
-PRODUCTVERSION 1,2,0,0
+FILEVERSION 1,2,1,0
+PRODUCTVERSION 1,2,1,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -13,8 +13,8 @@ BEGIN
     BLOCK "040904b0" BEGIN
       VALUE "FileDescription", "Photophore"
       VALUE "ProductName", "Photophore"
-      VALUE "FileVersion", "1.2.0"
-      VALUE "ProductVersion", "1.2.0"
+      VALUE "FileVersion", "1.2.1"
+      VALUE "ProductVersion", "1.2.1"
       VALUE "OriginalFilename", "Photophore.exe"
     END
   END

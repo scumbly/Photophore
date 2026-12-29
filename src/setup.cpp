@@ -264,6 +264,15 @@ int InstallElevated() {
                 // live anywhere an unelevated process could overwrite it.
                 if (GetFileAttributesW(dir) == INVALID_FILE_ATTRIBUTES && !CreateDirectoryW(dir, nullptr))
                     return Fail(L"Couldn't create the install folder.", GetLastError());
+                // The program goes first: if it can't be replaced, neither are the others.
+                CloseRunningTray();
+                BOOL ok = FALSE;
+                for (int i = 0; i < 60 && !ok; i++) {               // the service may be finishing
+                    ok = CopyFileW(self, exe, FALSE);
+                    if (!ok && GetLastError() != ERROR_SHARING_VIOLATION) break;
+                    if (!ok) Sleep(100);
+                }
+                if (!ok) return Fail(L"Couldn't copy Photophore into Program Files.", GetLastError());
             }
             for (auto& c : kCompanions) {
                 wchar_t from[MAX_PATH], to[MAX_PATH];
@@ -280,13 +289,6 @@ int InstallElevated() {
                 }
             }
         }
-        BOOL ok = FALSE;
-        for (int i = 0; i < 60 && !ok; i++) {               // the service may be finishing
-            ok = CopyFileW(self, exe, FALSE);
-            if (!ok && GetLastError() != ERROR_SHARING_VIOLATION) break;
-            if (!ok) Sleep(100);
-        }
-        if (!ok) return Fail(L"Couldn't copy Photophore into Program Files.", GetLastError());
     }
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, kFoundKey);         // look for lights afresh
 
@@ -334,7 +336,7 @@ int InstallElevated() {
     swprintf_s(un, L"\"%s\" --uninstall", exe);
     put(L"DisplayName", APP_NAME);
     put(L"DisplayIcon", exe);
-    put(L"DisplayVersion", L"1.2.0");
+    put(L"DisplayVersion", L"1.2.1");
     put(L"InstallLocation", dir);
     put(L"UninstallString", un);
     DWORD one = 1;

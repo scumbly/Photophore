@@ -252,25 +252,57 @@ bool IsVengeancePro(Smbus& bus, BYTE addr) {
     return model == 3 || model == 4;
 }
 
-DWORD RamSetStatic(Smbus& bus, BYTE addr, Rgb c) {
-    if (!IsVengeancePro(bus, addr)) return bus.error ? bus.error : ERROR_DEVICE_NOT_CONNECTED;
-    const BYTE fx[20] = {
-        0x10, 0x00, 0x01, 0x00,       // static, speed, custom colors, direction
-        c.r, c.g, c.b, 0xFF,          // color 1 + brightness
-        c.r, c.g, c.b, 0xFF,          // color 2 + brightness
-    };
+// Each module keeps two buffers: what effect to show, and a color for each LED. The static
+// effect takes its colors from the second one, not from the colors in its own settings.
+enum : BYTE { RAM_EFFECT = 1, RAM_COLORS = 2 };
+const int kRamLeds = 10;
+
+bool RamRead(Smbus& bus, BYTE addr, BYTE buffer, BYTE* out, int n) {
+    if (!bus.WriteByte(addr, 0x63, buffer) || !bus.WriteByte(addr, 0x21, 0)) return false;
+    for (int i = 0; i < n; i++) {
+        int v = bus.ReadByte(addr, 0x40);
+        if (v < 0) return false;
+        out[i] = (BYTE)v;
+    }
+    return bus.ReadByte(addr, 0x42) == Crc8(out, n);
+}
+
+DWORD RamWrite(Smbus& bus, BYTE addr, BYTE buffer, const BYTE* data, int n) {
     bool ok = bus.WriteByte(addr, 0x0B, 0) && bus.WriteByte(addr, 0x21, 0);
-    for (int i = 0; ok && i < 20; i++) ok = bus.WriteByte(addr, 0x20, fx[i]);
+    for (int i = 0; ok && i < n; i++) ok = bus.WriteByte(addr, 0x20, data[i]);
     if (!ok) return bus.error;
     // The DIMM echoes a CRC of what it received; commit only on an exact match.
-    if (bus.ReadByte(addr, 0x42) != Crc8(fx, sizeof fx)) return ERROR_CRC;
-    if (!bus.WriteByte(addr, 0x82, 0x01)) return bus.error;
+    if (bus.ReadByte(addr, 0x42) != Crc8(data, n)) return ERROR_CRC;
+    if (!bus.WriteByte(addr, 0x82, buffer)) return bus.error;
     for (int i = 0; i < 20; i++) {
         int st = bus.ReadByte(addr, 0x30);
         if (st >= 0 && !(st & 0x08)) return ERROR_SUCCESS;
         Sleep(10);
     }
     return ERROR_TIMEOUT;
+}
+
+DWORD RamSetStatic(Smbus& bus, BYTE addr, Rgb c) {
+    if (!IsVengeancePro(bus, addr)) return bus.error ? bus.error : ERROR_DEVICE_NOT_CONNECTED;
+    BYTE leds[kRamLeds * 4], held[sizeof leds];
+    for (int i = 0; i < kRamLeds; i++) {
+        BYTE* p = leds + i * 4;
+        p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = 0xFF;         // brightness
+    }
+    // These are kept without power, so don't rewrite colors that are there already.
+    if (!RamRead(bus, addr, RAM_COLORS, held, sizeof held) || memcmp(held, leds, sizeof leds)) {
+        bus.error = ERROR_SUCCESS;
+        if (DWORD e = RamWrite(bus, addr, RAM_COLORS, leds, sizeof leds)) return e;
+        if (!RamRead(bus, addr, RAM_COLORS, held, sizeof held) || memcmp(held, leds, sizeof leds))
+            return bus.error ? bus.error : ERROR_CRC;
+    }
+    const BYTE fx[20] = {
+        0x10, 0x00, 0x01, 0x00,       // static, speed, custom colors, direction
+        c.r, c.g, c.b, 0xFF,          // color 1 + brightness
+        c.r, c.g, c.b, 0xFF,          // color 2 + brightness
+    };
+    // Always sent: it also takes the module back from a program that was streaming colors to it.
+    return RamWrite(bus, addr, RAM_EFFECT, fx, sizeof fx);
 }
 
 } // namespace
@@ -394,14 +426,17 @@ void RamProbe(LogFn log) {
         int v = bus.ReadByte(a, 0x43), m = bus.ReadByte(a, 0x44), s = bus.ReadByte(a, 0x30);
         log("  0x%02X: vendor 0x%02X model %d status 0x%02X (err %lu)\n", a, v, m, s, bus.error);
         if (v != 0x1C) continue;
-        // Read back the effect configuration the module is holding.
-        BYTE fx[20];
-        bus.WriteByte(a, 0x63, 0x01);
-        bus.WriteByte(a, 0x21, 0x00);
-        for (BYTE& b : fx) b = (BYTE)bus.ReadByte(a, 0x40);
-        int crc = bus.ReadByte(a, 0x42);
-        log("        effect: mode 0x%02X color1 %02X%02X%02X/%02X color2 %02X%02X%02X/%02X crc %s\n",
-            fx[0], fx[4], fx[5], fx[6], fx[7], fx[8], fx[9], fx[10], fx[11],
-            crc == Crc8(fx, sizeof fx) ? "ok" : "MISMATCH");
+        BYTE info[32], fx[20], leds[kRamLeds * 4];
+        bus.WriteByte(a, 0x61, 0);
+        bus.WriteByte(a, 0x21, 0);
+        for (BYTE& b : info) b = (BYTE)bus.ReadByte(a, 0x40);
+        log("        id %02X%02X:%02X%02X firmware %u.%u protocol %u\n", info[1], info[0], info[3], info[2], info[9], info[8], info[28]);
+        bool ok = RamRead(bus, a, RAM_EFFECT, fx, sizeof fx);
+        log("        effect: mode 0x%02X color1 %02X%02X%02X/%02X color2 %02X%02X%02X/%02X %s\n",
+            fx[0], fx[4], fx[5], fx[6], fx[7], fx[8], fx[9], fx[10], fx[11], ok ? "ok" : "CRC MISMATCH");
+        ok = RamRead(bus, a, RAM_COLORS, leds, sizeof leds);
+        log("        LEDs:");
+        for (int i = 0; i < kRamLeds; i++) log(" %02X%02X%02X/%02X", leds[i * 4], leds[i * 4 + 1], leds[i * 4 + 2], leds[i * 4 + 3]);
+        log(" %s\n", ok ? "ok" : "CRC MISMATCH");
     }
 }
