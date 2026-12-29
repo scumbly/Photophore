@@ -52,17 +52,17 @@ $drivers = @($drivers | Where-Object { $_ -ne "$o\$wiz" -and $_ -ne "$o\$kasa" }
         'if\(received_length > 0\)', 'if(received_length > sizeof(uint32_t))'))
 $own = Get-ChildItem devices\*.cpp | Where-Object Name -ne 'pch.cpp' | ForEach-Object { "devices\$($_.Name)" }
 $gpu = @("$o\i2c_smbus\Windows\i2c_smbus_amdadl.cpp", "$o\dependencies\NVFC\nvapi.cpp")
-$c = @("$o\scsiapi\scsiapi_windows.c", "$o\dependencies\libe131\src\e131.c", 'third_party\hidapi\windows\hid.c')
+$c = @("$o\scsiapi\scsiapi_windows.c", 'third_party\hidapi\windows\hid.c')
 if ($Test) {                                             # pretend devices instead of real ones
     $own = @($own | Where-Object { $_ -notmatch "main" }) + "devices\test\simulate.cpp"
     $c = @($c | Where-Object { $_ -notmatch "hid.c" })
 }
 
-# cpp-httplib is a newer copy than OpenRGB's, for its security fixes.
+# cpp-httplib is a newer copy than OpenRGB's, for its security fixes. devices\e131.h stands in for libe131.
 $inc = @('devices', 'third_party\cpp-httplib', 'third_party\hidapi\hidapi', 'third_party\hidapi\windows', $o) +
     (@('RGBController', 'KeyboardLayoutManager', 'hidapi_wrapper', 'i2c_smbus', 'i2c_smbus\Windows', 'net_port', 'pci_ids',
        'scsiapi', 'serial_port', 'super_io', 'SPDAccessor', 'SuspendResume', 'wmi', 'interop',
-       'dmiinfo', 'qt', 'dependencies\libe131\src', 'dependencies\CRCpp', 'dependencies\display-library\include', 'dependencies\json', 'dependencies\stb',
+       'dmiinfo', 'qt', 'dependencies\CRCpp', 'dependencies\display-library\include', 'dependencies\json', 'dependencies\stb',
        'dependencies\libusb-1.0.27\include', 'dependencies\mdns', 'dependencies\NVFC', 'dependencies\PawnIO') | ForEach-Object { "$o\$_" }) +
     (Get-ChildItem "$o\Controllers" -Recurse -Directory | Where-Object { Test-Path "$($_.FullName)\*.h" } |
         ForEach-Object { $_.FullName.Substring($root.TrimEnd('\').Length + 1) })
@@ -92,6 +92,8 @@ if (-not (Test-Path $pch) -or (Get-Item $pch).LastWriteTime -lt (Get-Item device
     & cl @flags @cxx /Ycpch.h "/Fp$pch" "/Fo$obj\" devices\pch.cpp
     if ($LASTEXITCODE) { exit 1 }
 }
+$e131 = "$obj\RGBController_E131.obj"
+if ((Test-Path $e131) -and (Get-Item $e131).LastWriteTime -lt (Get-Item devices\e131.h).LastWriteTime) { Remove-Item $e131 }
 Invoke-Compiler ($cxx + @('/Yupch.h', '/FIpch.h', "/Fp$pch")) ($drivers + $core + $own)
 Invoke-Compiler @('/UWIN32_LEAN_AND_MEAN', '/Dhid_enumerate=hidapi_enumerate') $c
 # The graphics driver libraries load through core.cpp.

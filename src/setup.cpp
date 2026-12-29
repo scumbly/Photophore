@@ -30,6 +30,27 @@ static bool InstalledPath(wchar_t (&dir)[MAX_PATH], wchar_t (&exe)[MAX_PATH]) {
     return true;
 }
 
+// The Start menu entry, for everyone who uses this PC. With no arguments, Photophore opens its popup.
+static bool ShortcutPath(wchar_t (&lnk)[MAX_PATH]) {
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_COMMON_PROGRAMS, nullptr, 0, lnk))) return false;
+    return wcscat_s(lnk, L"\\" APP_NAME L".lnk") == 0;
+}
+
+static void AddShortcut(const wchar_t* exe, const wchar_t* dir) {
+    wchar_t lnk[MAX_PATH];
+    if (!ShortcutPath(lnk) || FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return;
+    IShellLinkW* link = nullptr;
+    IPersistFile* file = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(ShellLink), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
+        link->SetPath(exe);
+        link->SetWorkingDirectory(dir);
+        link->SetDescription(L"One steady color for every light on this PC");
+        if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)))) { file->Save(lnk, TRUE); file->Release(); }
+        link->Release();
+    }
+    CoUninitialize();
+}
+
 // ---------------------------------------------------------------- RAM service
 
 static SERVICE_STATUS_HANDLE g_ssh;
@@ -336,12 +357,13 @@ int InstallElevated() {
     swprintf_s(un, L"\"%s\" --uninstall", exe);
     put(L"DisplayName", APP_NAME);
     put(L"DisplayIcon", exe);
-    put(L"DisplayVersion", L"1.2.4");
+    put(L"DisplayVersion", L"1.2.5");
     put(L"InstallLocation", dir);
     put(L"UninstallString", un);
     DWORD one = 1;
     RegSetKeyValueW(HKEY_LOCAL_MACHINE, kUninstKey, L"NoModify", REG_DWORD, &one, sizeof one);
     RegSetKeyValueW(HKEY_LOCAL_MACHINE, kUninstKey, L"NoRepair", REG_DWORD, &one, sizeof one);
+    AddShortcut(exe, dir);
     return 0;
 }
 
@@ -365,8 +387,9 @@ int UninstallElevated() {
     }
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, kUninstKey);
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, kFoundKey);
+    wchar_t dir[MAX_PATH], exe[MAX_PATH], lnk[MAX_PATH];
+    if (ShortcutPath(lnk)) DeleteFileW(lnk);
     // A running exe can't delete itself; Windows removes it at the next restart.
-    wchar_t dir[MAX_PATH], exe[MAX_PATH];
     if (!InstalledPath(dir, exe)) return ERROR_PATH_NOT_FOUND;
     for (auto& c : kCompanions) {
         wchar_t f[MAX_PATH];

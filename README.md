@@ -91,10 +91,18 @@ Also accepted: `YeelightDevices`, `KasaSmartDevices`, `ElgatoKeyLightDevices`, `
 > buses with admin rights. That's the only way to reach those lights, but a wrong guess about unusual hardware
 > could upset it. Without PawnIO, all other lights still work.
 
-## Build and install
+## Install
 
-Needs Windows 10 or 11 (64-bit) and Visual Studio 2022 Build Tools (C++). Memory and motherboard lights also
-need the [PawnIO](https://pawnio.eu/) driver.
+Download `Photophore-<version>.zip` from the [latest release](https://github.com/scumbly/Photophore/releases/latest),
+extract it, and run `Install.cmd`. Afterwards it's in the Start menu, and the squid is next to the clock.
+
+Needs Windows 10 or 11 (64-bit). Memory and motherboard lights also need the [PawnIO](https://pawnio.eu/) driver.
+The programs aren't signed, so Windows shows an unknown publisher and may warn you first. Uninstall from Windows
+Settings > Apps. PawnIO is a separate entry there.
+
+## Build it yourself
+
+Needs Visual Studio 2022 Build Tools (C++).
 
 ```
 git clone -c core.longpaths=true --recurse-submodules --shallow-submodules https://github.com/scumbly/Photophore
@@ -106,15 +114,14 @@ cd Photophore
 The first build compiles OpenRGB's drivers, which takes a few minutes. Clone into a short path such as `C:\src`, because
 some of OpenRGB's file names are very long.
 
-`--install` copies the programs to `C:\Program Files\Photophore` and registers the service.
-The programs aren't signed, so Windows
-shows an unknown publisher. Uninstall from Windows Settings > Apps. PawnIO is a separate entry there.
+`--install` copies the programs to `C:\Program Files\Photophore`, registers the service and adds the Start menu shortcut.
 
 Other build targets:
 
 - `.\build.cmd icon` redraws the app icon from `src/squid.cpp`.
-- `.\build.cmd test` builds a variant that watches a pretend microphone record, for simulating calls.
+- `.\build.cmd test` builds a variant with pretend lights and a pretend microphone record, for testing.
 - `.\build.cmd probe` builds a console tool that queries my own three controllers without changing them.
+- `.\package.ps1` packs the finished build and its source into the two zips on the releases page.
 - `devices\build.ps1 -Test`, from a Visual Studio prompt, builds a simulator that runs the drivers against
   pretend devices. `devices/test/run.sh` runs them all.
 
