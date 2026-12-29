@@ -53,8 +53,6 @@ static COLORREF g_color;              // the user's color; black is off. The sch
 static bool g_sched;                  // schedule enabled
 static int g_from, g_to;              // minutes after midnight
 static bool g_inWindow;               // inside the off window
-static bool g_picked;                 // a color was picked during this window, so show it now
-static ULONGLONG g_windowEnd;         // UTC, 100 ns units
 static bool g_callOn, g_inCall;       // Discord call color enabled; call in progress (only while enabled)
 static COLORREF g_callColor;
 static bool g_pickCall;               // the honeycomb is choosing the call color
@@ -77,9 +75,8 @@ static ULONGLONG g_appliedAt;
 static bool g_haveResult, g_signalRgb;
 
 // The schedule comes first, then a Discord call, then the user's color.
-static COLORREF Main() { return g_inWindow && !g_picked ? 0 : g_color; }
-static bool ShowingCall() { return g_inCall && (!g_inWindow || Main()); }
-static COLORREF Now() { return ShowingCall() ? g_callColor : Main(); }
+static bool ShowingCall() { return g_inCall && !g_inWindow; }
+static COLORREF Now() { return g_inWindow ? 0 : g_inCall ? g_callColor : g_color; }
 static int S(int v) { return MulDiv(v, g_dpi, 96); }
 
 // ---------------------------------------------------------------- settings
@@ -582,11 +579,9 @@ static void HidePopup() {
 }
 
 static void SetColor(COLORREF c) {
-    // Picked during the off window, it shows right away and is also the color used once that ends.
-    g_picked = g_inWindow;
     g_color = c;
     PutSetting(L"Color", ToHex(c));
-    Apply();
+    if (!g_inWindow) Apply();                            // otherwise it waits for the window to end
     UpdateTray(NIM_MODIFY);
     SyncControls();
 }
@@ -600,14 +595,10 @@ static bool UpdateSchedule() {
     GetLocalTime(&local);
     GetSystemTimeAsFileTime(&f);
     ULONGLONG now = (ULONGLONG)f.dwHighDateTime << 32 | f.dwLowDateTime;
-    bool in = g_sched && InWindow(local.wHour * 60 + local.wMinute, g_from, g_to);
-    // The next window turns the lights off again, even if the PC slept in between.
-    if (!in || !g_inWindow || now >= g_windowEnd) g_picked = false;
-    g_inWindow = in;
+    g_inWindow = g_sched && InWindow(local.wHour * 60 + local.wMinute, g_from, g_to);
     KillTimer(g_wnd, TIMER_SCHED);
     if (g_sched && g_from != g_to) {
-        ULONGLONG next = NextAt(local, in ? g_to : g_from, now);
-        if (in) g_windowEnd = next;
+        ULONGLONG next = NextAt(local, g_inWindow ? g_to : g_from, now);
         SetTimer(g_wnd, TIMER_SCHED, (UINT)((next - now) / 10000) + 1000, nullptr);     // a touch late, never early
     }
     bool changed = was != Now();
