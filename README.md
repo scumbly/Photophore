@@ -16,9 +16,8 @@ if all you want is one steady color: native Win32, a few MB of memory, and no CP
   digits are in. The short form (`F80`) applies when you press Enter or click away. Black turns the lights
   off. Arrow keys and Space also work in the honeycomb.
 - **Off between:** tick it to turn the lights off every day between two times, e.g. 8:00 PM and 11:00 AM.
-  Type a time (`8pm`, `8:30 PM`, `20:00`) and press Enter or click away. At the end, your color from
-  before comes back, including black. A color you pick during those hours lasts until they end or
-  Photophore restarts.
+  Type a time (`8pm`, `8:30 PM`, `20:00`) and press Enter or click away. At the end, your color comes
+  back. A color you pick during those hours shows right away and stays your color after they end.
 - **In Discord calls:** tick it to use a second color while the Discord desktop app is using the microphone.
   To choose the color, click its field, then the honeycomb, or type a hex color. It switches about 2
   seconds after a call starts or ends. During the off hours, calls stay dark unless you've picked a color.

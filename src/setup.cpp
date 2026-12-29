@@ -336,7 +336,7 @@ int InstallElevated() {
     swprintf_s(un, L"\"%s\" --uninstall", exe);
     put(L"DisplayName", APP_NAME);
     put(L"DisplayIcon", exe);
-    put(L"DisplayVersion", L"1.2.1");
+    put(L"DisplayVersion", L"1.2.2");
     put(L"InstallLocation", dir);
     put(L"UninstallString", un);
     DWORD one = 1;

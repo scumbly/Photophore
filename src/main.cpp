@@ -53,7 +53,7 @@ static COLORREF g_color;              // the user's color; black is off. The sch
 static bool g_sched;                  // schedule enabled
 static int g_from, g_to;              // minutes after midnight
 static bool g_inWindow;               // inside the off window
-static COLORREF g_windowColor;        // color picked during this window; black until then
+static bool g_picked;                 // a color was picked during this window, so show it now
 static ULONGLONG g_windowEnd;         // UTC, 100 ns units
 static bool g_callOn, g_inCall;       // Discord call color enabled; call in progress (only while enabled)
 static COLORREF g_callColor;
@@ -77,8 +77,8 @@ static ULONGLONG g_appliedAt;
 static bool g_haveResult, g_signalRgb;
 
 // The schedule comes first, then a Discord call, then the user's color.
-static COLORREF Main() { return g_inWindow ? g_windowColor : g_color; }
-static bool ShowingCall() { return g_inCall && (!g_inWindow || g_windowColor); }
+static COLORREF Main() { return g_inWindow && !g_picked ? 0 : g_color; }
+static bool ShowingCall() { return g_inCall && (!g_inWindow || Main()); }
 static COLORREF Now() { return ShowingCall() ? g_callColor : Main(); }
 static int S(int v) { return MulDiv(v, g_dpi, 96); }
 
@@ -126,6 +126,13 @@ struct ApplyJob { int lane, parts; COLORREF c; bool rescan, force; };
 // Each color is tried once, so nothing can make this write over and over.
 static COLORREF g_lastSave = CLR_INVALID;
 static bool Unsaved(COLORREF c) { return c != g_lastSave && GetSetting(L"SavedToBoard", 0xFFFFFFFF) != ToHex(c); }
+
+#ifdef PHOTOPHORE_TEST          // "build.cmd test": no real lights, only the time they take
+#define HelperApply(c, rescan, force, found, stays) (Sleep(100), (DWORD)ERROR_SUCCESS)
+#define AuraApply(c, save) (Sleep(50), (DWORD)ERROR_SUCCESS)
+#define NodeApply(c) (Sleep(50), (DWORD)ERROR_SUCCESS)
+#define RamViaService(c, own, found) (own = true, Sleep(750), (DWORD)ERROR_SUCCESS)
+#endif
 
 static DWORD WINAPI ApplyThread(void* p) {
     ApplyJob job = *(ApplyJob*)p;
@@ -372,7 +379,7 @@ static void Paint(HDC dst) {
         DrawLamp(g, (float)S(42), (float)S(44), (float)S(16));
         auto frame = [&](HWND edit, bool bad, int x, int y, int w, int h) {    // the edits are borderless
             gp::RectF r((float)S(x), (float)S(y), (float)S(w), (float)S(h));
-            COLORREF c = bad ? WARN : GetFocus() == edit || (g_pickCall && edit == g_callEdit) ? VisibleOnPopup(Main()) : EDGE;
+            COLORREF c = bad ? WARN : GetFocus() == edit || (g_pickCall && edit == g_callEdit) ? VisibleOnPopup(g_color) : EDGE;
             RoundRect(g, r, (float)S(6), FIELD, c, (float)S(1));
         };
         frame(g_hex, g_badHex == ID_HEX, 186, 28, 94, 32);
@@ -423,7 +430,7 @@ static void DrawCheckbox(const DRAWITEMSTRUCT* di) {
     DeleteObject(bg);
     bool down = di->itemState & ODS_SELECTED, focus = (di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT);
     bool call = di->CtlID == ID_CALL, on = call ? g_callOn : g_sched;
-    COLORREF tint = call ? g_callColor : Main(), fill = on ? tint : FIELD;
+    COLORREF tint = call ? g_callColor : g_color, fill = on ? tint : FIELD;
     {
         GdiPlus gpInit;
         gp::Graphics g(di->hDC);
@@ -496,11 +503,12 @@ static void ShowHex(HWND edit, COLORREF c) {
     if (wcscmp(now, t)) SetWindowTextW(edit, t);     // leaves the caret alone while typing
 }
 
+// The controls show the user's color even while the schedule has the lights off.
 static void SyncControls() {
-    ShowHex(g_hex, Main());
+    ShowHex(g_hex, g_color);
     ShowHex(g_callEdit, g_callColor);
     g_badHex = 0;
-    PickerSelect(g_picker, g_pickCall ? g_callColor : Main());
+    PickerSelect(g_picker, g_pickCall ? g_callColor : g_color);
     Refresh();
 }
 
@@ -508,7 +516,7 @@ static void SyncControls() {
 static void PickFor(bool call) {
     if (call == g_pickCall) return;
     g_pickCall = call;
-    PickerSelect(g_picker, call ? g_callColor : Main());
+    PickerSelect(g_picker, call ? g_callColor : g_color);
     InvalidateRect(g_wnd, nullptr, FALSE);
 }
 
@@ -574,9 +582,10 @@ static void HidePopup() {
 }
 
 static void SetColor(COLORREF c) {
-    // A color picked during the off window lasts until it ends; then the one from before returns.
-    if (g_inWindow) g_windowColor = c;
-    else { g_color = c; PutSetting(L"Color", ToHex(c)); }
+    // Picked during the off window, it shows right away and is also the color used once that ends.
+    g_picked = g_inWindow;
+    g_color = c;
+    PutSetting(L"Color", ToHex(c));
     Apply();
     UpdateTray(NIM_MODIFY);
     SyncControls();
@@ -585,15 +594,15 @@ static void SetColor(COLORREF c) {
 // Works out whether the off window is in force and sets one timer for its next edge.
 // Returns true if that changed the lights.
 static bool UpdateSchedule() {
-    COLORREF was = Now(), wasMain = Main();
+    COLORREF was = Now();
     SYSTEMTIME local;
     FILETIME f;
     GetLocalTime(&local);
     GetSystemTimeAsFileTime(&f);
     ULONGLONG now = (ULONGLONG)f.dwHighDateTime << 32 | f.dwLowDateTime;
     bool in = g_sched && InWindow(local.wHour * 60 + local.wMinute, g_from, g_to);
-    // A color picked during one window doesn't carry into the next, even if the PC slept in between.
-    if (!in || !g_inWindow || now >= g_windowEnd) g_windowColor = 0;
+    // The next window turns the lights off again, even if the PC slept in between.
+    if (!in || !g_inWindow || now >= g_windowEnd) g_picked = false;
     g_inWindow = in;
     KillTimer(g_wnd, TIMER_SCHED);
     if (g_sched && g_from != g_to) {
@@ -604,7 +613,7 @@ static bool UpdateSchedule() {
     bool changed = was != Now();
     if (changed) Apply();
     UpdateTray(NIM_MODIFY);
-    if (Main() != wasMain) SyncControls(); else Refresh();
+    Refresh();
     return changed;
 }
 
@@ -669,7 +678,7 @@ enum Commit { TYPING, LEAVING, ENTER };
 static void CommitColor(int id, Commit when) {
     bool call = id == ID_CALLHEX;
     HWND edit = call ? g_callEdit : g_hex;
-    COLORREF was = call ? g_callColor : Main(), c = was;
+    COLORREF was = call ? g_callColor : g_color, c = was;
     wchar_t t[16];
     int len = GetWindowTextW(edit, t, 16);
     bool ok = ParseHex(t, c);
@@ -926,6 +935,7 @@ static int RunTray(bool firstRun, bool quiet) {
     SendMessageW(g_callEdit, EM_SETLIMITTEXT, 6, 0);
     SetWindowLongPtrW(g_callEdit, GWLP_WNDPROC, (LONG_PTR)EditProc);
     SyncTimes();
+    SyncControls();
 
     Layout(GetDpiForWindow(g_wnd));
 
