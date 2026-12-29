@@ -1,14 +1,12 @@
 # Photophore
 
-One hex color for every RGB light on your PC. Black is off. A tiny Windows tray app that replaces SignalRGB
-if all you want is one steady color: native Win32, a few MB of memory, and no CPU use while idle.
+A tiny Windows tray app that replaces SignalRGB if all you want is one steady color. No network access, no CPU use while idle. 
 
 <img src="docs/screenshot.png" width="296" alt="The Photophore popup. It has a hex color box, a honeycomb color picker, an Off between schedule, a Discord call color and a status line.">
 
 > [!NOTE]
 > The [device drivers](#what-it-controls) come from OpenRGB and cover well over 1,000 devices, but I only own
-> three of them. The rest have only been run against simulated hardware here. If yours doesn't light up or
-> shows the wrong color, please open an issue.
+> three of them. The rest have only been run against simulated hardware here. 
 
 ## Use
 
@@ -22,7 +20,6 @@ if all you want is one steady color: native Win32, a few MB of memory, and no CP
   To choose the color, click its field, then the honeycomb, or type a hex color. It switches about 2
   seconds after a call starts or ends. During the off hours, calls stay dark too.
 - **Popup:** its controls take on the selected color. Text flips between black and white for contrast.
-- **Icon:** a squid, white on a dark taskbar and black on a light one. Hover to see the current color.
 - **Right-click:** see which lights were found, look for lights again, start with Windows, exit.
   Exiting leaves the lights as they are, except the few that need the PC to keep talking to them.
 
