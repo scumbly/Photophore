@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Compiles OpenRGB's device drivers into build\PhotophoreDevices.exe, unmodified except for one fix below.
+# Compiles OpenRGB's device drivers into build\PhotophoreDevices.exe, unmodified except for the fixes below.
 # Run through build.cmd, which sets up the compiler. Only changed files are rebuilt.
 param([switch]$Test)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 Set-Location $root
 $o = 'third_party\openrgb'
-if (-not (Test-Path "$o\OpenRGB.pro") -or -not (Test-Path 'third_party\hidapi\windows\hid.c')) {
+if (-not (Test-Path "$o\OpenRGB.pro") -or -not (Test-Path 'third_party\hidapi\windows\hid.c') -or -not (Test-Path 'third_party\cpp-httplib\httplib.h')) {
     throw 'Submodules are missing. Run: git submodule update --init'
 }
 $obj = 'build\devices'
@@ -26,14 +26,30 @@ $core = @('RGBController\RGBControllerKeyNames',
     'serial_port\serial_port', 'serial_port\find_usb_serial_port_win', 'net_port\net_port',
     'SPDAccessor\DDR4DirectAccessor', 'SPDAccessor\DDR5DirectAccessor', 'SPDAccessor\SPDAccessor',
     'dmiinfo\dmiinfo', 'interop\DeviceGuard', 'interop\DeviceGuardLock', 'interop\DeviceGuardManager', 'MathUtils', 'qt\hsv', 'SPDAccessor\SPDDetector', 'SPDAccessor\SPDWrapper') | ForEach-Object { "$o\$_.cpp" }
-# This version of OpenRGB never wakes the thread that repeats the color for devices that would
-# otherwise drop it. Compile a copy with that fixed.
-$text = [IO.File]::ReadAllText("$root\$o\RGBController\RGBController.cpp")
-$fixed = $text -replace '(void RGBController::UpdateLEDsInternal\(\)\s*\{\s*)CallFlag_UpdateLEDs = true;', '$1QueueDeviceCall(CallFlag_UpdateLEDs);'
-if ($fixed -eq $text) { throw 'RGBController.cpp has changed. Check whether UpdateLEDsInternal still needs fixing.' }
-$copy = "$obj\RGBController.cpp"
-if (-not (Test-Path $copy) -or [IO.File]::ReadAllText("$root\$copy") -ne $fixed) { [IO.File]::WriteAllText("$root\$copy", $fixed) }
-$core += $copy
+# Compiles a copy of one of OpenRGB's files with some text replaced.
+function Get-FixedCopy([string]$file, [string[]]$pairs) {
+    $text = [IO.File]::ReadAllText("$root\$o\$file")
+    for ($i = 0; $i -lt $pairs.Count; $i += 2) {
+        $fixed = $text -replace $pairs[$i], $pairs[$i + 1]
+        if ($fixed -eq $text) { throw "$file has changed. Check whether it still needs fixing: $($pairs[$i])" }
+        $text = $fixed
+    }
+    $copy = "$obj\$(Split-Path $file -Leaf)"
+    if (-not (Test-Path $copy) -or [IO.File]::ReadAllText("$root\$copy") -ne $text) { [IO.File]::WriteAllText("$root\$copy", $text) }
+    $copy
+}
+# This version never wakes the thread that repeats the color for devices that would otherwise drop it.
+$core += Get-FixedCopy 'RGBController\RGBController.cpp' @(
+    '(void RGBController::UpdateLEDsInternal\(\)\s*\{\s*)CallFlag_UpdateLEDs = true;', '$1QueueDeviceCall(CallFlag_UpdateLEDs);')
+# A reply from the network with a field of the wrong type ended the program.
+$wiz = 'Controllers\PhilipsWizController\PhilipsWizController.cpp'
+# So did one that was too short, and a connection closed halfway made it wait forever.
+$kasa = 'Controllers\KasaSmartController\KasaSmartController.cpp'
+$drivers = @($drivers | Where-Object { $_ -ne "$o\$wiz" -and $_ -ne "$o\$kasa" }) +
+    (Get-FixedCopy $wiz @('= result\["(\w+)"\];', '= result["$1"].is_string() ? result["$1"].get<std::string>() : std::string();')) +
+    (Get-FixedCopy $kasa @(
+        'received_length \+= (port\.tcp_listen\([^;]*\));', 'int more = $1; if(more <= 0) { delete[] receive_buffer; return false; } received_length += more;',
+        'if\(received_length > 0\)', 'if(received_length > sizeof(uint32_t))'))
 $own = Get-ChildItem devices\*.cpp | Where-Object Name -ne 'pch.cpp' | ForEach-Object { "devices\$($_.Name)" }
 $gpu = @("$o\i2c_smbus\Windows\i2c_smbus_amdadl.cpp", "$o\dependencies\NVFC\nvapi.cpp")
 $c = @("$o\scsiapi\scsiapi_windows.c", "$o\dependencies\libe131\src\e131.c", 'third_party\hidapi\windows\hid.c')
@@ -42,10 +58,11 @@ if ($Test) {                                             # pretend devices inste
     $c = @($c | Where-Object { $_ -notmatch "hid.c" })
 }
 
-$inc = @('devices', 'third_party\hidapi\hidapi', 'third_party\hidapi\windows', $o) +
+# cpp-httplib is a newer copy than OpenRGB's, for its security fixes.
+$inc = @('devices', 'third_party\cpp-httplib', 'third_party\hidapi\hidapi', 'third_party\hidapi\windows', $o) +
     (@('RGBController', 'KeyboardLayoutManager', 'hidapi_wrapper', 'i2c_smbus', 'i2c_smbus\Windows', 'net_port', 'pci_ids',
        'scsiapi', 'serial_port', 'super_io', 'SPDAccessor', 'SuspendResume', 'wmi', 'interop',
-       'dmiinfo', 'qt', 'dependencies\libe131\src', 'dependencies\CRCpp', 'dependencies\display-library\include', 'dependencies\httplib', 'dependencies\json', 'dependencies\stb',
+       'dmiinfo', 'qt', 'dependencies\libe131\src', 'dependencies\CRCpp', 'dependencies\display-library\include', 'dependencies\json', 'dependencies\stb',
        'dependencies\libusb-1.0.27\include', 'dependencies\mdns', 'dependencies\NVFC', 'dependencies\PawnIO') | ForEach-Object { "$o\$_" }) +
     (Get-ChildItem "$o\Controllers" -Recurse -Directory | Where-Object { Test-Path "$($_.FullName)\*.h" } |
         ForEach-Object { $_.FullName.Substring($root.TrimEnd('\').Length + 1) })
@@ -84,7 +101,7 @@ if ($failed) { exit 1 }
 & rc /nologo /fo"$obj\devices.res" devices\devices.rc
 $name = if ($Test) { 'PhotophoreDevicesTest' } else { 'PhotophoreDevices' }
 $objs = ($drivers + $core + $own + $gpu + $c + 'devices\pch.cpp') | ForEach-Object { "$obj\$([IO.Path]::GetFileNameWithoutExtension($_)).obj" }
-($objs + "$obj\devices.res" + @("/OUT:build\$name.exe", "/MAP:$obj\$name.map", '/nologo', '/OPT:REF', '/OPT:ICF', '/guard:cf', '/SUBSYSTEM:WINDOWS', '/ENTRY:mainCRTStartup',
+($objs + "$obj\devices.res" + @("/OUT:build\$name.exe", "/MAP:$obj\$name.map", '/nologo', '/OPT:REF', '/OPT:ICF', '/guard:cf', '/DEPENDENTLOADFLAG:0x800', '/SUBSYSTEM:WINDOWS', '/ENTRY:mainCRTStartup',
     "$o\dependencies\libusb-1.0.27\VS2019\MS64\static\libusb-1.0.lib",
     'cfgmgr32.lib', 'hid.lib', 'setupapi.lib', 'advapi32.lib', 'user32.lib', 'shell32.lib', 'ole32.lib', 'oleaut32.lib',
     'wbemuuid.lib', 'ws2_32.lib', 'iphlpapi.lib', 'winmm.lib')) | Set-Content "$obj\link.rsp" -Encoding ascii

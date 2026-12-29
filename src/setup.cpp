@@ -6,18 +6,28 @@
 #include <sddl.h>
 #include <stdio.h>
 #include <wchar.h>
+#include <bcrypt.h>
+#include <initializer_list>
 
 static const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t kUninstKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Photophore";
 
-// Installed next to the app: the device helper and the signed PawnIO modules it uses.
-static const wchar_t* const kCompanions[] = { HELPER_NAME, L"SmbusI801.bin", L"SmbusPIIX4.bin", L"SmbusNCT6793.bin",
-                                              L"SmbusIntelSkylakeIMC.bin", L"LpcIO.bin", L"LedsValve.bin" };
+// Installed next to the app: the device helper and the signed PawnIO modules it uses. The build
+// records the SHA-256 of each, so only the files made along with this program are installed.
+struct Companion { const wchar_t* name; BYTE sha256[32]; };
+static const Companion kCompanions[] = {
+#ifndef PHOTOPHORE_TEST
+#include "../build/companions.h"
+#else
+    { HELPER_NAME, {} }
+#endif
+};
 
-static void InstalledPath(wchar_t (&dir)[MAX_PATH], wchar_t (&exe)[MAX_PATH]) {
-    SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, 0, dir);
+static bool InstalledPath(wchar_t (&dir)[MAX_PATH], wchar_t (&exe)[MAX_PATH]) {
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, 0, dir))) return false;
     wcscat_s(dir, L"\\" APP_NAME);
     swprintf_s(exe, L"%s\\" APP_NAME L".exe", dir);
+    return true;
 }
 
 // ---------------------------------------------------------------- RAM service
@@ -29,25 +39,42 @@ static SERVICE_STATUS_HANDLE g_ssh;
 static const wchar_t kFoundKey[] = L"SOFTWARE\\PhotophoreDevices";
 
 static DWORD ApplyAdminDevices(Rgb c) {
-    DWORD err = RamApply(c);
-    bool ownRam = err != ERROR_DEVICE_NOT_CONNECTED;
-    if (err == ERROR_FILE_NOT_FOUND) return err;                       // no PawnIO driver
-    if (err == ERROR_NOT_SUPPORTED) { err = 0; ownRam = false; }       // a different chipset
-    if (!ownRam) err = 0;
     HKEY k;
     if (DWORD e = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kFoundKey, 0, nullptr, REG_OPTION_VOLATILE, KEY_READ | KEY_WRITE, nullptr, &k, nullptr)) return e;
-    DWORD count = 0, cb = sizeof count;
-    bool known = !RegQueryValueExW(k, L"Count", nullptr, nullptr, (BYTE*)&count, &cb);
-    if (!known || count) {
-        DeviceNames found;
-        DWORD e = HelperServiceRun(c, ownRam, found);
-        if (!e) {
-            RegSetValueExW(k, L"Names", 0, REG_BINARY, (BYTE*)found.list, (DWORD)((found.used + 1) * sizeof(wchar_t)));
-            DWORD n = found.count, own = ownRam;
-            RegSetValueExW(k, L"OwnRam", 0, REG_DWORD, (BYTE*)&own, sizeof own);
-            RegSetValueExW(k, L"Count", 0, REG_DWORD, (BYTE*)&n, sizeof n);
-        } else if (!err && e != ERROR_FILE_NOT_FOUND) err = e;
+    auto get = [&](const wchar_t* n, ULONGLONG def) { ULONGLONG v = 0; DWORD cb = sizeof v; return RegQueryValueExW(k, n, nullptr, nullptr, (BYTE*)&v, &cb) ? def : v; };
+    auto put = [&](const wchar_t* n, DWORD v) { RegSetValueExW(k, n, 0, REG_DWORD, (BYTE*)&v, sizeof v); };
+    auto putNames = [&](const wchar_t* n, const DeviceNames& d) { RegSetValueExW(k, n, 0, REG_BINARY, (const BYTE*)d.list, (DWORD)((d.used + 1) * sizeof(wchar_t))); };
+
+    bool ours;
+    DWORD err = RamApply(c, ours);
+    if (err == ERROR_BUSY) { RegCloseKey(k); return err; }         // another program has the memory bus; nothing learned
+    const bool ownRam = ours || get(L"OwnRam", 0);                 // if it was there before, not answering is a failure
+    if (!ownRam && err != ERROR_FILE_NOT_FOUND) err = 0;           // other memory, or a different chipset
+    if (ownRam) put(L"OwnRam", 1);
+
+    // Looking for devices means asking around on the memory bus, so do that once and afterwards run
+    // only the drivers that found something. Being asked for the same color again means that lights
+    // are being set anew: after sleep, or because someone chose "Find lights and reapply".
+    const DWORD color = c.r << 16 | c.g << 8 | c.b;
+    const ULONGLONG now = GetTickCount64(), at = get(L"LookedAt", 0), count = get(L"Count", ~0ULL);
+    const bool again = get(L"Color", ~0ULL) == color && (now < at || now - at > 10000);
+    const bool look = count == ~0ULL || again;
+    if (look || count) {
+        static DeviceNames found, drivers, only;                   // too big for the stack together
+        only.Clear();
+        wchar_t names[2048];
+        DWORD cb = sizeof names;
+        if (!look && !RegQueryValueExW(k, L"Drivers", nullptr, nullptr, (BYTE*)names, &cb)) only.Load(names, cb / sizeof(wchar_t));
+        DWORD e = HelperServiceRun(c, ownRam, only.count ? &only : nullptr, again, found, drivers);
+        if (!e && look) {
+            putNames(L"Names", found);
+            putNames(L"Drivers", drivers);
+            put(L"Count", found.count);
+            RegSetValueExW(k, L"LookedAt", 0, REG_QWORD, (const BYTE*)&now, sizeof now);
+        }
+        if (e && e != ERROR_FILE_NOT_FOUND && (!err || err == ERROR_FILE_NOT_FOUND)) err = e;
     }
+    put(L"Color", color);
     RegCloseKey(k);
     return err;
 }
@@ -104,7 +131,7 @@ DWORD RamViaService(COLORREF c, bool& ownRam, DeviceNames& found) {
         if (ok) {
             SERVICE_STATUS st = {};
             err = ERROR_TIMEOUT;
-            for (int i = 0; i < 2800; i++) {               // the first run after a restart looks for devices
+            for (int i = 0; i < 6400; i++) {               // the first run after a restart looks for devices
                 if (!QueryServiceStatus(svc, &st)) { err = GetLastError(); break; }
                 if (st.dwCurrentState == SERVICE_STOPPED) { err = st.dwWin32ExitCode; break; }
                 Sleep(25);
@@ -118,10 +145,10 @@ DWORD RamViaService(COLORREF c, bool& ownRam, DeviceNames& found) {
     ownRam = own != 0;
     cb = sizeof count;
     RegGetValueW(HKEY_LOCAL_MACHINE, kFoundKey, L"Count", RRF_RT_REG_DWORD, nullptr, &count, &cb);
-    cb = sizeof found.list - sizeof(wchar_t);
-    if (count && !RegGetValueW(HKEY_LOCAL_MACHINE, kFoundKey, L"Names", RRF_RT_REG_BINARY, nullptr, found.list, &cb))
-        found.used = cb / sizeof(wchar_t) - 1;
-    found.list[found.used] = 0;
+    wchar_t names[2048];
+    cb = sizeof names;
+    if (count && !RegGetValueW(HKEY_LOCAL_MACHINE, kFoundKey, L"Names", RRF_RT_REG_BINARY, nullptr, names, &cb))
+        found.Load(names, cb / sizeof(wchar_t));
     found.count = (int)count;
     return err;
 }
@@ -173,6 +200,7 @@ static DWORD RunElevated(const wchar_t* arg) {
     x.lpFile = self;
     x.lpParameters = arg;
     if (!ShellExecuteExW(&x)) return GetLastError();
+    if (!x.hProcess) return ERROR_INVALID_HANDLE;
     WaitForSingleObject(x.hProcess, INFINITE);
     DWORD code = 1;
     GetExitCodeProcess(x.hProcess, &code);
@@ -186,36 +214,81 @@ int Install() {
     // Back in the user's own unelevated context: start the installed copy, which
     // registers its own autostart entry.
     wchar_t dir[MAX_PATH], exe[MAX_PATH];
-    InstalledPath(dir, exe);
+    if (!InstalledPath(dir, exe)) return ERROR_PATH_NOT_FOUND;
     ShellExecuteW(nullptr, L"open", exe, L"--first-run", dir, SW_SHOWNORMAL);
     return 0;
+}
+
+// Copies `from` to `to` if its contents have this SHA-256, or only checks them if `to` is null. Checks and writes the same bytes, so the
+// file can't be swapped in between.
+static DWORD CopyVerified(const wchar_t* from, const wchar_t* to, const BYTE (&sha256)[32]) {
+    HANDLE f = CreateFileW(from, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return GetLastError();
+    LARGE_INTEGER size = {};
+    BYTE* data = nullptr;
+    DWORD err = ERROR_SUCCESS, n = 0;
+    if (!GetFileSizeEx(f, &size)) err = GetLastError();
+    else if (size.QuadPart < 1 || size.QuadPart > 64 << 20) err = ERROR_INVALID_DATA;
+    const DWORD cb = (DWORD)size.QuadPart;
+    if (!err && !(data = (BYTE*)VirtualAlloc(nullptr, cb, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE))) err = GetLastError();
+    if (!err && (!ReadFile(f, data, cb, &n, nullptr) || n != cb)) err = ERROR_READ_FAULT;
+    CloseHandle(f);
+    BYTE is[32];
+    if (!err && (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, data, cb, is, sizeof is) || memcmp(is, sha256, sizeof is))) err = ERROR_INVALID_DATA;
+    for (int i = 0; !err && to; i++) {                            // a helper that's still running leaves within seconds
+        HANDLE t = CreateFileW(to, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (t == INVALID_HANDLE_VALUE) {
+            err = GetLastError();
+            if ((err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED && err != ERROR_USER_MAPPED_FILE) || i == 60) break;
+            err = ERROR_SUCCESS;
+            Sleep(100);
+            continue;
+        }
+        if (!WriteFile(t, data, cb, &n, nullptr) || n != cb) err = ERROR_WRITE_FAULT;
+        CloseHandle(t);
+        break;
+    }
+    if (data) VirtualFree(data, 0, MEM_RELEASE);
+    return err;
 }
 
 int InstallElevated() {
     wchar_t self[MAX_PATH], dir[MAX_PATH], exe[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    InstalledPath(dir, exe);
-    // Program Files matters: the service runs as SYSTEM, so its binary must not
-    // live anywhere an unelevated process could overwrite it.
-    if (!CreateDirectoryW(dir, nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
-        return Fail(L"Couldn't create the install folder.", GetLastError());
-    if (_wcsicmp(self, exe) != 0 && !CopyFileW(self, exe, FALSE))
-        return Fail(L"Couldn't copy Photophore into Program Files.", GetLastError());
-    if (_wcsicmp(self, exe) != 0) for (auto* name : kCompanions) {
-        wchar_t from[MAX_PATH], to[MAX_PATH];
-        wcscpy_s(from, self);
-        *(wcsrchr(from, L'\\') + 1) = 0;
-        wcscat_s(from, name);
-        swprintf_s(to, L"%s\\%s", dir, name);
+    if (!InstalledPath(dir, exe)) return Fail(L"Couldn't find Program Files.", ERROR_PATH_NOT_FOUND);
+    if (_wcsicmp(self, exe) != 0) {
+        // Nothing is changed unless every file is right.
+        for (bool copy : { false, true }) {
+            if (copy) {
+                // Program Files matters: the service runs as SYSTEM, so its binary must not
+                // live anywhere an unelevated process could overwrite it.
+                if (GetFileAttributesW(dir) == INVALID_FILE_ATTRIBUTES && !CreateDirectoryW(dir, nullptr))
+                    return Fail(L"Couldn't create the install folder.", GetLastError());
+            }
+            for (auto& c : kCompanions) {
+                wchar_t from[MAX_PATH], to[MAX_PATH];
+                wcscpy_s(from, self);
+                *(wcsrchr(from, L'\\') + 1) = 0;
+                if (wcslen(from) + wcslen(c.name) >= MAX_PATH) return Fail(L"This folder's path is too long. Move Photophore to a shorter one.", ERROR_BAD_PATHNAME);
+                wcscat_s(from, c.name);
+                swprintf_s(to, L"%s\\%s", dir, c.name);
+                if (DWORD e = CopyVerified(from, copy ? to : nullptr, c.sha256)) {
+                    wchar_t msg[300];
+                    swprintf_s(msg, e == ERROR_INVALID_DATA ? L"%s isn't the file that came with this copy of Photophore, so it wasn't installed. Build or download it again."
+                                                            : L"Couldn't copy %s into Program Files.", c.name);
+                    return Fail(msg, e);
+                }
+            }
+        }
         BOOL ok = FALSE;
-        for (int i = 0; i < 60 && !ok; i++) {               // a helper that's still running leaves within seconds
-            ok = CopyFileW(from, to, FALSE);
+        for (int i = 0; i < 60 && !ok; i++) {               // the service may be finishing
+            ok = CopyFileW(self, exe, FALSE);
             if (!ok && GetLastError() != ERROR_SHARING_VIOLATION) break;
             if (!ok) Sleep(100);
         }
-        if (!ok) return Fail(L"Couldn't copy Photophore's device files into Program Files.", GetLastError());
+        if (!ok) return Fail(L"Couldn't copy Photophore into Program Files.", GetLastError());
     }
-    RegDeleteKeyW(HKEY_LOCAL_MACHINE, kFoundKey);           // look for lights afresh
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, kFoundKey);         // look for lights afresh
 
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
     if (!scm) return Fail(L"Couldn't open the service manager.", GetLastError());
@@ -226,28 +299,33 @@ int InstallElevated() {
         nullptr, nullptr, nullptr, nullptr, nullptr);
     if (!svc && GetLastError() == ERROR_SERVICE_EXISTS) {
         svc = OpenServiceW(scm, SERVICE_NAME, SERVICE_ALL_ACCESS);
-        if (svc) ChangeServiceConfigW(svc, SERVICE_NO_CHANGE, SERVICE_DEMAND_START, SERVICE_NO_CHANGE,
-                                      bin, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+        if (svc && !ChangeServiceConfigW(svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_NO_CHANGE,
+                                         bin, nullptr, nullptr, nullptr, L"LocalSystem", nullptr, nullptr)) {
+            DWORD e = GetLastError();
+            CloseServiceHandle(svc);
+            svc = nullptr;
+            SetLastError(e);
+        }
     }
     if (!svc) { DWORD e = GetLastError(); CloseServiceHandle(scm); return Fail(L"Couldn't create the RAM service.", e); }
 
     SERVICE_DESCRIPTIONW d = { (LPWSTR)L"Sets the color of memory and motherboard lights that need administrator rights when Photophore asks, then exits. Does not run in the background." };
     ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &d);
     SERVICE_REQUIRED_PRIVILEGES_INFOW priv = { (LPWSTR)L"SeChangeNotifyPrivilege\0" };
-    ChangeServiceConfig2W(svc, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, &priv);
-
-    // Signed-in users may start it and read its status. Nothing else.
     PSECURITY_DESCRIPTOR sd = nullptr;
     DWORD err = ERROR_SUCCESS;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+    if (!ChangeServiceConfig2W(svc, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, &priv)) err = GetLastError();
+    // Signed-in users may start it and read its status. Nothing else.
+    else if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
             L"D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;LCRP;;;IU)",
             SDDL_REVISION_1, &sd, nullptr) ||
         !SetServiceObjectSecurity(svc, DACL_SECURITY_INFORMATION, sd))
         err = GetLastError();
     if (sd) LocalFree(sd);
+    if (err) DeleteService(svc);                            // rather none than one with more rights than intended
     CloseServiceHandle(svc);
     CloseServiceHandle(scm);
-    if (err) return Fail(L"Couldn't set the RAM service's permissions.", err);
+    if (err) return Fail(L"Couldn't limit the RAM service's rights, so it was removed.", err);
 
     auto put = [](const wchar_t* name, const wchar_t* v) {
         RegSetKeyValueW(HKEY_LOCAL_MACHINE, kUninstKey, name, REG_SZ, v, (DWORD)((wcslen(v) + 1) * sizeof(wchar_t)));
@@ -256,7 +334,7 @@ int InstallElevated() {
     swprintf_s(un, L"\"%s\" --uninstall", exe);
     put(L"DisplayName", APP_NAME);
     put(L"DisplayIcon", exe);
-    put(L"DisplayVersion", L"1.1.0");
+    put(L"DisplayVersion", L"1.2.0");
     put(L"InstallLocation", dir);
     put(L"UninstallString", un);
     DWORD one = 1;
@@ -267,7 +345,7 @@ int InstallElevated() {
 
 int Uninstall() {
     if (MessageBoxW(nullptr, L"Remove Photophore from this PC?\n\nThe lights keep their current color.",
-                    APP_NAME, MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
+                    APP_NAME, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return 0;
     CloseRunningTray();
     if (DWORD e = RunElevated(L"--uninstall-elevated")) return (int)e;
     SetAutostart(false);
@@ -284,13 +362,13 @@ int UninstallElevated() {
         CloseServiceHandle(scm);
     }
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, kUninstKey);
-    RegDeleteKeyW(HKEY_LOCAL_MACHINE, kFoundKey);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, kFoundKey);
     // A running exe can't delete itself; Windows removes it at the next restart.
     wchar_t dir[MAX_PATH], exe[MAX_PATH];
-    InstalledPath(dir, exe);
-    for (auto* name : kCompanions) {
+    if (!InstalledPath(dir, exe)) return ERROR_PATH_NOT_FOUND;
+    for (auto& c : kCompanions) {
         wchar_t f[MAX_PATH];
-        swprintf_s(f, L"%s\\%s", dir, name);
+        swprintf_s(f, L"%s\\%s", dir, c.name);
         if (!DeleteFileW(f)) MoveFileExW(f, nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
     }
     if (!DeleteFileW(exe)) MoveFileExW(exe, nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);

@@ -40,7 +40,8 @@ inline bool ParseTime(const wchar_t* s, int& m) {
 }
 
 // The next time the clock reads `minute`, as UTC in 100 ns units. Allows for daylight saving.
-inline ULONGLONG NextAt(const SYSTEMTIME& local, int minute) {
+// `now` is the same moment as `local`, in UTC.
+inline ULONGLONG NextAt(const SYSTEMTIME& local, int minute, ULONGLONG now) {
     SYSTEMTIME t = local, utc;
     FILETIME f;
     t.wHour = t.wMinute = t.wSecond = t.wMilliseconds = 0;
@@ -52,5 +53,8 @@ inline ULONGLONG NextAt(const SYSTEMTIME& local, int minute) {
     FileTimeToSystemTime(&f, &t);
     TzSpecificLocalTimeToSystemTime(nullptr, &t, &utc);
     SystemTimeToFileTime(&utc, &f);
-    return (ULONGLONG)f.dwHighDateTime << 32 | f.dwLowDateTime;
+    v = (ULONGLONG)f.dwHighDateTime << 32 | f.dwLowDateTime;
+    // When clocks go back, an hour happens twice and that was the first one. Use the second.
+    while (v <= now) v += 36000000000ULL;
+    return v;
 }

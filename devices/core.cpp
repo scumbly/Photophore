@@ -24,6 +24,8 @@ LogManager::~LogManager() {}
 LogManager* LogManager::get() { static LogManager* m = new LogManager; return m; }
 unsigned int LogManager::GetLogLevel() { return g_verbose ? LL_DEBUG : LL_FATAL; }
 void LogManager::LogEntry(const char*, int, unsigned int level, const char* fmt, ...) {
+    // DetectionManager catches what a driver throws, but then never finishes.
+    if (strstr(fmt, "Unhandled exception in coroutine")) GiveUp();
     if (!g_verbose || level == LL_TRACE) return;
     va_list va;
     va_start(va, fmt);
@@ -45,7 +47,18 @@ static bool NeedsService(const std::string& n) {
     return false;
 }
 
-std::vector<std::string> g_disabled;
+std::vector<std::string> g_disabled, g_only;
+
+std::string Plain(std::string s) {
+    for (char& ch : s) if ((unsigned char)ch < 32 || ch == '"' || ch == '\\') ch = ' ';
+    return s;
+}
+static bool Wanted(const std::string& original) {
+    const std::string name = Plain(original);
+    for (auto& d : g_disabled)
+        if (!d.empty() && d.back() == '*' ? name.compare(0, d.size() - 1, d, 0, d.size() - 1) == 0 : name == d) return false;
+    return g_only.empty() || std::find(g_only.begin(), g_only.end(), name) != g_only.end();
+}
 
 SettingsManager::SettingsManager() : config_found(false) {}
 SettingsManager::~SettingsManager() {}
@@ -70,7 +83,7 @@ void SettingsManager::SetSettings(std::string key, json v, bool) {
         for (auto& e : v["detectors"].items()) {
             bool isPlain = std::find(plain.begin(), plain.end(), e.key()) != plain.end();
             if (isPlain && NeedsService(e.key()) != g_service) e.value() = false;
-            for (auto& d : g_disabled) if (e.key().rfind(d, 0) == 0) e.value() = false;
+            if (!Wanted(e.key())) e.value() = false;
         }
     }
     std::lock_guard<std::recursive_mutex> l(StoreLock());

@@ -57,22 +57,35 @@ static int PickMode(RGBController* c, bool hostOnly) {
     return direct >= 0 ? direct : saved;
 }
 
+// For a light of one fixed color, on or off is all it can do.
+static int OnOffMode(RGBController* c, bool off) {
+    for (unsigned i = 0; i < c->GetModeCount(); i++) {
+        const std::string n = c->GetModeName(i);
+        if (off ? IsAny(n, { "Off" }) : IsAny(n, { "On", "Static", "Always On" })) return i;
+    }
+    return -1;
+}
+
+Steady PlanSteady(RGBController* c) {
+    const bool hostOnly = DirectNeedsHost(c);
+    int m = PickMode(c, hostOnly);
+    if (m < 0) m = OnOffMode(c, false);
+    if (m < 0) return { false, false, -1, false };
+    return { true, hostOnly && IsAny(c->GetModeName(m), { "Direct" }), m, (c->GetModeFlags(m) & MODE_FLAG_AUTOMATIC_SAVE) != 0 };
+}
+
 Steady SetSteady(RGBController* c, unsigned char r, unsigned char g, unsigned char b) {
     const RGBColor color = ToRGBColor(r, g, b);
     const bool hostOnly = DirectNeedsHost(c);
     const int m = PickMode(c, hostOnly);
-    if (m < 0) {                                        // a light of one fixed color: on or off is all it can do
-        const bool off = !(r | g | b);
-        for (unsigned i = 0; i < c->GetModeCount(); i++) {
-            const std::string n = c->GetModeName(i);
-            if (!(off ? IsAny(n, { "Off" }) : IsAny(n, { "On", "Static", "Always On" }))) continue;
-            if (c->GetModeFlags(i) & MODE_FLAG_HAS_BRIGHTNESS) c->SetModeBrightness(i, c->GetModeBrightnessMax(i));
-            c->SetActiveMode(i);
-            c->UpdateMode();
-            c->WaitForDeviceUpdate();
-            return { true, false, (int)i };
-        }
-        return { false, false, -1 };
+    if (m < 0) {
+        const int i = OnOffMode(c, !(r | g | b));
+        if (i < 0) return { false, false, -1, false };
+        if (c->GetModeFlags(i) & MODE_FLAG_HAS_BRIGHTNESS) c->SetModeBrightness(i, c->GetModeBrightnessMax(i));
+        c->SetActiveMode(i);
+        c->UpdateMode();
+        c->WaitForDeviceUpdate();
+        return { true, false, i, (c->GetModeFlags(i) & MODE_FLAG_AUTOMATIC_SAVE) != 0 };
     }
 
     // Headers and hubs can't tell how many LEDs are plugged in, so light as many as they allow.
@@ -100,5 +113,5 @@ Steady SetSteady(RGBController* c, unsigned char r, unsigned char g, unsigned ch
         c->UpdateLEDs();
         c->WaitForDeviceUpdate();
     }
-    return { true, hostOnly && IsAny(c->GetModeName(m), { "Direct" }), m };
+    return { true, hostOnly && IsAny(c->GetModeName(m), { "Direct" }), m, (c->GetModeFlags(m) & MODE_FLAG_AUTOMATIC_SAVE) != 0 };
 }

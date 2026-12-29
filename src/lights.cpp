@@ -172,7 +172,7 @@ DWORD AuraReadLayout(Hid& d, AuraLayout& l) {
         l.type[l.channels++] = r[3];
     }
     if (l.channels == 0) {            // firmware without channel info
-        l.channels = l.table[6] + 1;
+        l.channels = l.table[6] < kAuraMaxChannels ? l.table[6] + 1 : kAuraMaxChannels;
         for (int i = 0; i < l.channels; i++) { l.channel[i] = (BYTE)i; l.type[i] = 0; }
     }
     return d.error;
@@ -323,16 +323,23 @@ DWORD NodeApply(Rgb c) {
     return d.error;
 }
 
-DWORD RamApply(Rgb c) {
+DWORD RamApply(Rgb c, bool& ours) {
+    ours = false;
     BusLock lock(kSmbusMutex, 3000);
     if (!lock.held) return ERROR_BUSY;
     Smbus bus;
     if (DWORD e = bus.Open()) return e;
     // Only for exactly the two modules this was written for. OpenRGB's driver takes any other set.
     for (BYTE a = 0x58; a <= 0x5F; a++) {
-        bool ours = a == kDimms[0] || a == kDimms[1];
-        if (IsVengeancePro(bus, a) != ours && IsVengeancePro(bus, a) != ours) return ERROR_DEVICE_NOT_CONNECTED;
+        const bool expect = a == kDimms[0] || a == kDimms[1];
+        bool match = false;
+        for (int i = 0; i < 4 && !match; i++) {                              // a busy bus can garble a reply
+            if (i) Sleep(5);
+            match = IsVengeancePro(bus, a) == expect;
+        }
+        if (!match) return ERROR_DEVICE_NOT_CONNECTED;
     }
+    ours = true;
     bus.error = ERROR_SUCCESS;
     DWORD first = ERROR_SUCCESS;
     for (BYTE a : kDimms) {

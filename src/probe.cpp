@@ -13,7 +13,7 @@ int main(int argc, char** argv) {
         const char* w = argc > 3 ? argv[3] : "";
         if (!*w || !strcmp(w, "aura")) printf("aura: %lu\n", AuraApply(c, false));
         if (!*w || !strcmp(w, "node")) printf("node: %lu\n", NodeApply(c));
-        if (!*w || !strcmp(w, "ram"))  printf("ram:  %lu\n", RamApply(c));
+        if (!*w || !strcmp(w, "ram"))  { bool ours; printf("ram:  %lu\n", RamApply(c, ours)); }
         return 0;
     }
     AuraProbe(Log); NodeProbe(Log); RamProbe(Log);

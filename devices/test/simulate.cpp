@@ -134,6 +134,8 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* e) {
     return 0;
 }
 
+void GiveUp() { Finish("THROWN"); TerminateProcess(GetCurrentProcess(), 3); }
+
 static void Run(const std::string& line, const std::function<DetectedControllers()>& detect) {
     g_line = line;
     g_last.clear();

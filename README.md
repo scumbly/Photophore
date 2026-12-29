@@ -3,7 +3,7 @@
 One hex color for every RGB light on your PC. Black is off. A tiny Windows tray app that replaces SignalRGB
 if all you want is one steady color: native Win32, a few MB of memory, and no CPU use while idle.
 
-<img src="docs/screenshot.png" width="307" alt="The Photophore popup, attached to its squid icon in the Windows tray. It has a hex color box, a honeycomb color picker, an Off between schedule and a Discord call color.">
+<img src="docs/screenshot.png" width="307" alt="The Photophore popup. It has a hex color box, a honeycomb color picker, an Off between schedule, a Discord call color and a status line.">
 
 > [!NOTE]
 > The [device drivers](#what-it-controls) come from OpenRGB and cover well over 1,000 devices, but I only own
@@ -24,7 +24,8 @@ if all you want is one steady color: native Win32, a few MB of memory, and no CP
   seconds after a call starts or ends. During the off hours, calls stay dark unless you've picked a color.
 - **Popup:** its controls take on the selected color. Text flips between black and white for contrast.
 - **Icon:** a squid, white on a dark taskbar and black on a light one. Hover to see the current color.
-- **Right-click:** see which lights were found, look for lights again, start with Windows, exit. Exiting leaves the lights as they are.
+- **Right-click:** see which lights were found, look for lights again, start with Windows, exit.
+  Exiting leaves the lights as they are, except the few that need the PC to keep talking to them.
 
 ## What it controls
 
@@ -47,7 +48,8 @@ Lights that can only be one color are turned on, or off for black.
 Where a light has its own steady-color mode, Photophore writes the color once and the hardware holds it.
 A few devices, such as Corsair iCUE Link and many HyperX and Thermaltake products, forget the color unless
 the PC keeps talking to them. For those, and only those, a helper process stays running. Some devices save
-each color to their own memory, so for those it waits until you've settled on one.
+each color to their own memory, which wears a little with every write. For those it waits until you've settled on a
+color, and skips any they already have. **Find lights and reapply** writes it regardless.
 
 It sets the color again at sign-in, on resume from sleep, and when a USB device is plugged in. Finding
 lights can take several seconds, longer if a wireless keyboard or mouse is asleep. After that, changes are quick.
@@ -78,11 +80,20 @@ Also accepted: `YeelightDevices`, `KasaSmartDevices`, `ElgatoKeyLightDevices`, `
 - For calls, Windows signals a change in its own record of microphone use (the one behind Settings > Privacy >
   Microphone). Photophore reads which app and when, never the audio.
 - OpenRGB's drivers live in a separate program, `PhotophoreDevices.exe`. It runs only to set a color, then
-  leaves, unless a light needs it to stay. If one driver crashes or gets stuck, it is left out and the rest carry on.
+  leaves, unless a light needs it to stay. If one driver crashes or gets stuck, it is left out and the
+  rest carry on. If the helper itself ends while a light still needs it, Photophore starts it again.
 - Memory, some motherboards and some SSDs need admin rights. An on-demand service (`PhotophoreRam`) sets
-  those and exits. All it accepts from other programs is one 24-bit color.
+  those and exits. All it accepts from other programs is one 24-bit color. It looks for devices once after
+  Windows starts, then runs only the drivers that found some. Being asked for the same color again makes it look anew.
 - It takes the same system-wide locks as iCUE, HWiNFO and OpenRGB before using shared buses.
+- The installer checks that the files it copies are the exact ones made with it, and the programs only load
+  Windows' own libraries, so a stray file in your Downloads folder can't slip in.
 - Don't run it alongside SignalRGB, OpenRGB effects or a vendor's lighting app, which will overwrite its color.
+
+> [!WARNING]
+> With PawnIO installed, OpenRGB's memory and motherboard drivers read from and write to the PC's internal
+> buses with admin rights. That's the only way to reach those lights, but a wrong guess about unusual hardware
+> could upset it. Without PawnIO, all other lights still work.
 
 ## Build and install
 
@@ -100,7 +111,8 @@ The first build compiles OpenRGB's drivers, which takes a few minutes. Clone int
 some of OpenRGB's file names are very long.
 
 `--install` copies the programs to `C:\Program Files\Photophore` and registers the service.
-Uninstall from Windows Settings > Apps. PawnIO is a separate entry there.
+The programs aren't signed, so Windows
+shows an unknown publisher. Uninstall from Windows Settings > Apps. PawnIO is a separate entry there.
 
 Other build targets:
 
@@ -116,8 +128,9 @@ To see what the helper finds without changing any colors, run `build\PhotophoreD
 
 Nearly all device support is [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB), by Adam Honse and its many
 contributors. Its drivers are compiled from the version pinned in `third_party/openrgb`, unmodified except for
-one fix that `devices/build.ps1` applies. USB access uses
-[HIDAPI](https://github.com/libusb/hidapi) and [libusb](https://libusb.info/). The signed `.bin` modules come from
+the few fixes that `devices/build.ps1` applies. USB access uses
+[HIDAPI](https://github.com/libusb/hidapi) and [libusb](https://libusb.info/), and Nanoleaf uses
+[cpp-httplib](https://github.com/yhirose/cpp-httplib) (MIT). The signed `.bin` modules come from
 [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules), unmodified. Some protocol details for my own
 controllers came from the SignalRGB device plugins.
 

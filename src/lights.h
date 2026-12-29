@@ -15,7 +15,7 @@ struct Rgb { BYTE r, g, b; };
 // All return a Win32 error code; ERROR_SUCCESS means the hardware accepted it.
 DWORD AuraApply(Rgb c, bool persist);
 DWORD NodeApply(Rgb c);
-DWORD RamApply(Rgb c);              // must run elevated
+DWORD RamApply(Rgb c, bool& ours);  // must run elevated. `ours`: this PC has those two modules
 
 // Diagnostics (printf-style sink). Query-only: never changes a light.
 typedef void (*LogFn)(const char* fmt, ...);

@@ -3,7 +3,8 @@
 //
 // The process is a single thread asleep in GetMessage. It wakes for clicks, for
 // the PC resuming from sleep, for a lighting controller being re-plugged, at the
-// start and end of the "off between" schedule, and when microphone use changes. There are no repeating timers and no polling.
+// start and end of the "off between" schedule, when microphone use changes and when a helper
+// that was keeping lights on ends. There are no repeating timers and no polling.
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -27,7 +28,12 @@
 
 enum { WM_TRAY = WM_APP + 1, WM_APPLIED, WM_SHOWPOPUP };
 enum { ID_HEX = 101, ID_PICKER = 103, ID_REAPPLY, ID_OPEN, ID_AUTOSTART, ID_EXIT, ID_SCHED, ID_FROM, ID_TO, ID_CALL, ID_CALLHEX };
-enum { TIMER_REAPPLY = 1, TIMER_SCHED, TIMER_CALL };   // always one-shot
+#ifdef PHOTOPHORE_TEST
+static const UINT SAVE_MS = 600;
+#else
+static const UINT SAVE_MS = 2000;
+#endif
+enum { TIMER_REAPPLY = 1, TIMER_SCHED, TIMER_CALL, TIMER_SAVE };   // always one-shot
 
 static const COLORREF BG = RGB(13, 20, 30), FIELD = RGB(24, 34, 48), EDGE = RGB(52, 68, 88),
                       TEXT_HI = RGB(232, 240, 247), TEXT_LO = RGB(144, 162, 180),
@@ -56,11 +62,17 @@ static int g_badHex;                  // ID of the color field with unreadable t
 static int g_badTime;                 // ID of the time field with unreadable text, or 0
 // Two workers, so that looking for OpenRGB's devices never delays the lights in lane 0.
 enum { LANE_BUILTIN, LANE_HELPER, LANES };
-static bool g_busy[LANES], g_again[LANES];   // one job at a time in each, latest request wins
+// What a job sets: lights on USB and the network, those that need the service, or only the
+// motherboard's own memory, once a color has settled.
+enum { PART_USB = 1, PART_ADMIN = 2, PART_SAVE = 4 };
+static int g_busy[LANES], g_again[LANES];    // parts at work and to do next: one job at a time in each, latest color wins
+static int g_reapply;                        // parts to set when TIMER_REAPPLY is due
+static HANDLE g_stays;                       // the helper, while a light needs it to stay
 static DWORD g_err[4];                // Aura, node, RAM and other admin-only lights, everything else
 static DeviceNames g_found[LANES];    // lights found through OpenRGB's drivers: by the service, by the helper
 static bool g_builtIn[3];             // which of Aura, node and Corsair RAM this PC has
 static bool g_rescan = true;          // look for devices again next time
+static bool g_force;                  // and write even to devices that have the color saved
 static ULONGLONG g_appliedAt;
 static bool g_haveResult, g_signalRgb;
 
@@ -107,8 +119,13 @@ static bool ProcessRunning(const wchar_t* exe) {
     return hit;
 }
 
-struct ApplyResult { int lane; DWORD err[4]; bool builtIn[3]; bool signalRgb; DeviceNames found; };
-struct ApplyJob { int lane; COLORREF c; bool temporary, rescan; };
+struct ApplyResult { int lane, parts; DWORD err[4]; bool builtIn[3]; bool signalRgb; HANDLE stays; DeviceNames found; };
+struct ApplyJob { int lane, parts; COLORREF c; bool rescan, force; };
+
+// Has the motherboard's own memory something else than the lights are showing?
+// Each color is tried once, so nothing can make this write over and over.
+static COLORREF g_lastSave = CLR_INVALID;
+static bool Unsaved(COLORREF c) { return c != g_lastSave && GetSetting(L"SavedToBoard", 0xFFFFFFFF) != ToHex(c); }
 
 static DWORD WINAPI ApplyThread(void* p) {
     ApplyJob job = *(ApplyJob*)p;
@@ -117,43 +134,55 @@ static DWORD WINAPI ApplyThread(void* p) {
     Rgb rgb = { GetRValue(c), GetGValue(c), GetBValue(c) };
     ApplyResult* r = new ApplyResult{};
     r->lane = job.lane;
+    r->parts = job.parts;
     if (job.lane == LANE_HELPER) {
-        r->err[3] = HelperApply(rgb, job.rescan, r->found);
+        r->err[3] = HelperApply(rgb, job.rescan, job.force, r->found, &r->stays);
         if (r->err[3] == ERROR_FILE_NOT_FOUND) r->err[3] = 0;     // built without the helper
         if (!PostMessageW(g_wnd, WM_APPLIED, 0, (LPARAM)r)) delete r;
         return 0;
     }
-    // Save to the motherboard controller's flash only when the value really changed,
-    // so routine logons, resumes and calls cost no flash wear.
-    bool persist = !job.temporary && GetSetting(L"SavedToBoard", 0xFFFFFFFF) != ToHex(c);
-    r->err[0] = AuraApply(rgb, persist);
-    if (persist && !r->err[0]) PutSetting(L"SavedToBoard", ToHex(c));
-    r->err[1] = NodeApply(rgb);
-    bool ownRam = false;
-    r->err[2] = RamViaService(c, ownRam, r->found);
+    if (job.parts & PART_SAVE) {
+        r->err[0] = AuraApply(rgb, true);
+        if (!r->err[0]) PutSetting(L"SavedToBoard", ToHex(c));
+#ifdef PHOTOPHORE_TEST
+        PutSetting(L"TestSaves", GetSetting(L"TestSaves", 0) + 1);
+#endif
+    }
+    if (job.parts & PART_USB) {
+        r->err[0] = AuraApply(rgb, false);
+        r->err[1] = NodeApply(rgb);
+    }
     for (int i = 0; i < 2; i++) {
         r->builtIn[i] = r->err[i] != ERROR_DEVICE_NOT_CONNECTED;
         if (!r->builtIn[i]) r->err[i] = 0;                        // another PC, or unplugged
     }
-    r->builtIn[2] = ownRam;
+    if (job.parts & PART_ADMIN) r->err[2] = RamViaService(c, r->builtIn[2], r->found);
 #ifdef PHOTOPHORE_TEST
-    PutSetting(L"TestApplied", ToHex(c));
+    if (job.parts & PART_USB) PutSetting(L"TestApplied", ToHex(c));
 #endif
     r->signalRgb = ProcessRunning(L"SignalRgb.exe");
     if (!PostMessageW(g_wnd, WM_APPLIED, 0, (LPARAM)r)) delete r;
     return 0;
 }
 
-static void StartLane(int lane) {
-    if (g_busy[lane]) { g_again[lane] = true; return; }
-    ApplyJob* job = new ApplyJob{ lane, Now(), ShowingCall(), lane == LANE_HELPER && g_rescan };
+static void StartLane(int lane, int parts) {
+    if (g_busy[lane]) { g_again[lane] |= parts; return; }
+    if (parts & PART_USB || ShowingCall()) parts &= ~PART_SAVE;   // let a new color settle first; never save a call's
+    if (!parts) return;
+    if (parts & PART_SAVE) g_lastSave = Now();
+    const bool helper = lane == LANE_HELPER;
+    ApplyJob* job = new ApplyJob{ lane, parts, Now(), helper && g_rescan, helper && g_force };
     HANDLE t = CreateThread(nullptr, 0, ApplyThread, job, 0, nullptr);
     if (!t) { delete job; return; }
     CloseHandle(t);
-    g_busy[lane] = true;
-    if (lane == LANE_HELPER) g_rescan = false;
+    g_busy[lane] = parts;
+    if (helper) g_rescan = g_force = false;
 }
-static void Apply() { for (int i = 0; i < LANES; i++) StartLane(i); }
+static void Apply(int parts = PART_USB | PART_ADMIN) {
+    KillTimer(g_wnd, TIMER_SAVE);
+    StartLane(LANE_BUILTIN, parts);
+    StartLane(LANE_HELPER, PART_USB);
+}
 
 // ---------------------------------------------------------------- drawing
 
@@ -297,7 +326,7 @@ static bool StatusText(wchar_t (&s)[160]) {           // returns true if it's a 
     if (g_badHex) { wcscpy_s(s, L"Enter a hex color like FF8800"); return true; }
     if (g_pickCall) { wcscpy_s(s, L"Click a color to use in Discord calls"); return false; }
     if (g_badTime) { wcscpy_s(s, L"Enter a time like 8:00 PM"); return true; }
-    if (g_busy[LANE_BUILTIN]) { wcscpy_s(s, L"Updating lights…"); return false; }
+    if (g_busy[LANE_BUILTIN] & ~PART_SAVE) { wcscpy_s(s, L"Updating lights…"); return false; }
     if (g_haveResult) {
         const wchar_t* names[] = { L"motherboard", L"fans", L"RAM", L"some lights" };
         wchar_t bad[64] = L"";
@@ -314,8 +343,8 @@ static bool StatusText(wchar_t (&s)[160]) {           // returns true if it's a 
         if (!Now() && !g_inWindow && g_callOn && g_callColor && !g_inCall) { wcscpy_s(s, L"Off, but will light up for Discord calls"); return false; }
         if (!Found() && g_busy[LANE_HELPER]) { wcscpy_s(s, L"Looking for lights…"); return false; }
         if (!Found()) { wcscpy_s(s, NeedsPawnIO() ? L"No lights found. RAM needs PawnIO" : L"No supported lights found"); return true; }
-        if (NeedsPawnIO()) wcscpy_s(s, L"RAM lights need the PawnIO driver");
-        else if (!Now()) wcscpy_s(s, L"All lights are off");
+        if (NeedsPawnIO() && g_builtIn[2]) { wcscpy_s(s, L"RAM lights need the PawnIO driver"); return true; }
+        if (!Now()) wcscpy_s(s, L"All lights are off");
         else if (g_builtIn[0] && g_builtIn[1] && g_builtIn[2] && Found() == 3) wcscpy_s(s, L"Motherboard, fans and RAM are lit");
         else swprintf_s(s, Found() == 1 ? L"%d device is lit" : L"%d devices are lit", Found());
         return false;
@@ -326,7 +355,7 @@ static bool StatusText(wchar_t (&s)[160]) {           // returns true if it's a 
 
 static int g_beak = -1;                  // x of the pointer below the popup, in pixels; -1 for none
 static const int BEAK = 10;              // its height; the sides slope at 45 degrees
-static const int W = 296, H = 484;       // popup size at 96 dpi
+static const int W = 296, H = 492;       // popup size at 96 dpi
 
 static void Paint(HDC dst) {
     RECT rc;
@@ -352,6 +381,8 @@ static void Paint(HDC dst) {
         frame(g_callEdit, g_badHex == ID_CALLHEX, 186, 414, 94, 28);
         gp::RectF swatch((float)S(195), (float)S(421), (float)S(14), (float)S(14));
         RoundRect(g, swatch, (float)S(4), g_callColor, VisibleOnPopup(g_callColor), (float)S(1));
+        gp::RectF status((float)S(16), (float)S(450), (float)S(W - 32), (float)S(26));
+        RoundRect(g, status, (float)S(6), BG, EDGE, 1);          // a hairline at any scale
     }
     // Border, following the pointer if there is one.
     int r = rc.right - 1, b = S(H) - 1, x = g_beak, t = S(BEAK);
@@ -377,7 +408,7 @@ static void Paint(HDC dst) {
     text(g_font, g_sched ? TEXT_HI : TEXT_LO, 186, 380, 20, 28, L"&", DT_CENTER);
     wchar_t st[160];
     bool bad = StatusText(st);
-    text(g_font, bad ? WARN : TEXT_LO, 16, H - 34, W - 32, 24, st, DT_LEFT);
+    text(g_font, bad ? WARN : TEXT_LO, 24, 450, W - 48, 26, st, DT_CENTER);
     BitBlt(dst, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
     SelectObject(dc, GetStockObject(SYSTEM_FONT));
     SelectObject(dc, oldBm);
@@ -566,10 +597,9 @@ static bool UpdateSchedule() {
     g_inWindow = in;
     KillTimer(g_wnd, TIMER_SCHED);
     if (g_sched && g_from != g_to) {
-        ULONGLONG next = NextAt(local, in ? g_to : g_from);
+        ULONGLONG next = NextAt(local, in ? g_to : g_from, now);
         if (in) g_windowEnd = next;
-        ULONGLONG ms = next > now ? (next - now) / 10000 : 0;
-        SetTimer(g_wnd, TIMER_SCHED, (UINT)ms + 1000, nullptr);     // a touch late, never early
+        SetTimer(g_wnd, TIMER_SCHED, (UINT)((next - now) / 10000) + 1000, nullptr);     // a touch late, never early
     }
     bool changed = was != Now();
     if (changed) Apply();
@@ -663,6 +693,7 @@ static void Menu(int x, int y) {
     for (int i = 0; i < 3; i++) if (g_builtIn[i]) AppendMenuW(d, MF_STRING | MF_GRAYED, 0, own[i]);
     for (auto& f : g_found) for (const wchar_t* n = f.list; *n; n += wcslen(n) + 1) AppendMenuW(d, MF_STRING | MF_GRAYED, 0, n);
     if (!GetMenuItemCount(d)) AppendMenuW(d, MF_STRING | MF_GRAYED, 0, g_busy[LANE_HELPER] ? L"Looking…" : g_haveResult ? L"None" : L"Not checked yet");
+    if (NeedsPawnIO()) AppendMenuW(d, MF_STRING | MF_GRAYED, 0, L"Memory and some motherboards need the PawnIO driver");
     AppendMenuW(m, MF_STRING, ID_OPEN, L"Set color…");
     AppendMenuW(m, MF_STRING, ID_REAPPLY, L"Find lights and reapply");
     AppendMenuW(m, MF_POPUP, (UINT_PTR)d, L"Lights found");
@@ -707,7 +738,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         switch (LOWORD(w)) {
         case IDCANCEL: SyncTimes(); SyncControls(); HidePopup(); return 0;
         case ID_OPEN: ShowPopup(); return 0;
-        case ID_REAPPLY: g_rescan = true; Apply(); return 0;
+        case ID_REAPPLY: g_rescan = g_force = true; Apply(); return 0;
         case ID_AUTOSTART: SetAutostart(!AutostartEnabled()); return 0;
         case ID_EXIT: DestroyWindow(h); return 0;
         case ID_PICKER:
@@ -736,20 +767,28 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_APPLIED: {
         ApplyResult* r = (ApplyResult*)l;
         int lane = r->lane;
-        if (lane == LANE_BUILTIN) {
-            memcpy(g_err, r->err, 3 * sizeof g_err[0]);
-            memcpy(g_builtIn, r->builtIn, sizeof g_builtIn);
-            g_signalRgb = r->signalRgb;
-            g_haveResult = true;
-        } else {
+        const int parts = r->parts;
+        if (lane == LANE_HELPER) {
             g_err[3] = r->err[3];
             g_appliedAt = GetTickCount64();
+            if (g_stays) CloseHandle(g_stays);
+            g_stays = r->stays;
+        } else {
+            if (parts & (PART_USB | PART_SAVE)) { g_err[0] = r->err[0]; g_builtIn[0] = r->builtIn[0]; }
+            if (parts & PART_USB) { g_err[1] = r->err[1]; g_builtIn[1] = r->builtIn[1]; }
+            if (parts & PART_ADMIN) { g_err[2] = r->err[2]; g_builtIn[2] = r->builtIn[2]; }
+            g_signalRgb = r->signalRgb;
+            g_haveResult = true;
         }
-        g_found[lane] = r->found;
+        if (lane == LANE_HELPER || (parts & PART_ADMIN)) g_found[lane] = r->found;
         delete r;
-        g_busy[lane] = false;
-        if (g_again[lane]) { g_again[lane] = false; StartLane(lane); }
+        g_busy[lane] = 0;
+        if (g_again[lane]) { int next = g_again[lane]; g_again[lane] = 0; StartLane(lane, next); }
         else UpdateTray(NIM_MODIFY);
+        // The motherboard keeps its color without power, in memory that wears. Save there only once
+        // a color has settled, and never one for a call.
+        if (lane == LANE_BUILTIN && !g_busy[lane] && g_builtIn[0] && !g_err[0] && !ShowingCall() && Unsaved(Now()))
+            SetTimer(h, TIMER_SAVE, SAVE_MS, nullptr);
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     }
@@ -758,14 +797,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_POWERBROADCAST:
         // Controllers lose power in sleep, so set them again once USB has settled.
-        if (w == PBT_APMRESUMEAUTOMATIC) SetTimer(h, TIMER_REAPPLY, 4000, nullptr);
+        if (w == PBT_APMRESUMEAUTOMATIC) { g_reapply = PART_USB | PART_ADMIN; SetTimer(h, TIMER_REAPPLY, 4000, nullptr); }
         return TRUE;
     case WM_DEVICECHANGE:
         if (w == DBT_DEVICEARRIVAL && l && ((DEV_BROADCAST_HDR*)l)->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE) {
             const wchar_t* n = ((DEV_BROADCAST_DEVICEINTERFACE_W*)l)->dbcc_name;
             bool own = StrStrIW(n, L"VID_0B05&PID_19AF") || StrStrIW(n, L"VID_1B1C&PID_0C1A");
             // Setting a color makes some devices reconnect, which mustn't set it again.
-            if (own || (!g_busy[LANE_HELPER] && GetTickCount64() - g_appliedAt > 5000)) SetTimer(h, TIMER_REAPPLY, 1500, nullptr);
+            if (own || (!g_busy[LANE_HELPER] && GetTickCount64() - g_appliedAt > 5000)) {
+                g_reapply |= PART_USB;
+                SetTimer(h, TIMER_REAPPLY, 1500, nullptr);
+            }
         }
         return TRUE;
     case WM_SETTINGCHANGE:
@@ -775,8 +817,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
         KillTimer(h, w);
         if (w == TIMER_CALL) { UpdateCall(); return 0; }
+        if (w == TIMER_SAVE) { if (Unsaved(Now())) StartLane(LANE_BUILTIN, PART_SAVE); return 0; }
         if (w == TIMER_REAPPLY) g_rescan = true;
-        if (!UpdateSchedule() && w == TIMER_REAPPLY) Apply();
+        if (!UpdateSchedule() && w == TIMER_REAPPLY) Apply(g_reapply);
+        if (w == TIMER_REAPPLY) g_reapply = 0;
         return 0;
     case WM_TIMECHANGE: UpdateSchedule(); return 0;          // clock or time zone changed
     case WM_CTLCOLOREDIT:
@@ -896,9 +940,19 @@ static int RunTray(bool firstRun, bool quiet) {
     if (!quiet) ShowPopup();
 
     for (;;) {
-        // Asleep here until there is a message or Windows reports a change in microphone use.
-        HANDLE mic = CallEvent();
-        DWORD woke = MsgWaitForMultipleObjectsEx(mic ? 1 : 0, &mic, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        // Asleep here until there is a message, Windows reports a change in microphone use, or
+        // a helper that was keeping lights on is gone.
+        HANDLE mic = CallEvent(), wait[2];
+        DWORD n = 0;
+        if (mic) wait[n++] = mic;
+        if (g_stays) wait[n++] = g_stays;
+        DWORD woke = MsgWaitForMultipleObjectsEx(n, wait, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (g_stays && woke == WAIT_OBJECT_0 + n - 1) {
+            CloseHandle(g_stays);
+            g_stays = nullptr;
+            if (!g_busy[LANE_HELPER]) StartLane(LANE_HELPER, PART_USB);     // otherwise that job is replacing it
+            continue;
+        }
         // Wait a moment, so changing channels or a brief microphone check doesn't flash the lights.
         if (mic && woke == WAIT_OBJECT_0) { RearmCallWatch(); SetTimer(g_wnd, TIMER_CALL, 1500, nullptr); }
         for (MSG msg; PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ) {
@@ -909,6 +963,7 @@ static int RunTray(bool firstRun, bool quiet) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, wchar_t*, int) {
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);      // libraries come from Windows only
     g_inst = inst;
     HeapSetInformation(nullptr, HeapEnableTerminationOnCorruption, nullptr, 0);
     auto is = [](const wchar_t* a) { return __argc > 1 && _wcsicmp(__wargv[1], a) == 0; };
