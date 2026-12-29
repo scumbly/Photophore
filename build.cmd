@@ -21,4 +21,8 @@ if "%1"=="test" (
   set OUT=PhotophoreTest
 )
 rc /nologo /fobuild\photophore.res src\photophore.rc || exit /b 1
-cl %CF% src\main.cpp src\picker.cpp src\calls.cpp src\squid.cpp src\setup.cpp src\lights.cpp build\photophore.res /Febuild\%OUT%.exe %LF% /SUBSYSTEM:WINDOWS cfgmgr32.lib hid.lib advapi32.lib user32.lib gdi32.lib gdiplus.lib shell32.lib shlwapi.lib ole32.lib || exit /b 1
+cl %CF% src\main.cpp src\picker.cpp src\calls.cpp src\squid.cpp src\setup.cpp src\lights.cpp src\devices.cpp build\photophore.res /Febuild\%OUT%.exe %LF% /SUBSYSTEM:WINDOWS cfgmgr32.lib hid.lib advapi32.lib user32.lib gdi32.lib gdiplus.lib shell32.lib shlwapi.lib ole32.lib || exit /b 1
+if "%1"=="test" exit /b 0
+rem The device helper: every OpenRGB driver. The first build takes a few minutes, later ones seconds.
+powershell -NoProfile -ExecutionPolicy Bypass -File devices\build.ps1 || exit /b 1
+for %%m in (SmbusI801 SmbusPIIX4 SmbusNCT6793 SmbusIntelSkylakeIMC LpcIO LedsValve) do copy /y third_party\openrgb\dependencies\PawnIO\modules\%%m.bin build\ >nul || exit /b 1

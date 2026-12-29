@@ -1,0 +1,8 @@
+[submodule "third_party/openrgb"]
+	path = third_party/openrgb
+	url = https://gitlab.com/CalcProgrammer1/OpenRGB.git
+	shallow = true
+[submodule "third_party/hidapi"]
+	path = third_party/hidapi
+	url = https://github.com/libusb/hidapi.git
+	shallow = true

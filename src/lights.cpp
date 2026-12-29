@@ -328,6 +328,12 @@ DWORD RamApply(Rgb c) {
     if (!lock.held) return ERROR_BUSY;
     Smbus bus;
     if (DWORD e = bus.Open()) return e;
+    // Only for exactly the two modules this was written for. OpenRGB's driver takes any other set.
+    for (BYTE a = 0x58; a <= 0x5F; a++) {
+        bool ours = a == kDimms[0] || a == kDimms[1];
+        if (IsVengeancePro(bus, a) != ours && IsVengeancePro(bus, a) != ours) return ERROR_DEVICE_NOT_CONNECTED;
+    }
+    bus.error = ERROR_SUCCESS;
     DWORD first = ERROR_SUCCESS;
     for (BYTE a : kDimms) {
         DWORD e = RamSetStatic(bus, a, c);

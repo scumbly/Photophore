@@ -1,13 +1,14 @@
 # Photophore
 
-One hex color for every light in my PC. Black is off. A tiny Windows tray app that replaces SignalRGB:
-native Win32, about 2 MB of memory, and no CPU use while idle.
+One hex color for every RGB light on your PC. Black is off. A tiny Windows tray app that replaces SignalRGB
+if all you want is one steady color: native Win32, a few MB of memory, and no CPU use while idle.
 
 <img src="docs/screenshot.png" width="307" alt="The Photophore popup, attached to its squid icon in the Windows tray. It has a hex color box, a honeycomb color picker, an Off between schedule and a Discord call color.">
 
 > [!NOTE]
-> This is built for one specific PC, not RGB hardware in general. It only talks to the three controllers
-> [listed below](#what-it-controls). To use it on other hardware, start with `src/lights.cpp`.
+> The [device drivers](#what-it-controls) come from OpenRGB and cover well over 1,000 devices, but I only own
+> three of them. The rest have only been run against simulated hardware here. If yours doesn't light up or
+> shows the wrong color, please open an issue.
 
 ## Use
 
@@ -23,58 +24,105 @@ native Win32, about 2 MB of memory, and no CPU use while idle.
   seconds after a call starts or ends. During the off hours, calls stay dark unless you've picked a color.
 - **Popup:** its controls take on the selected color. Text flips between black and white for contrast.
 - **Icon:** a squid, white on a dark taskbar and black on a light one. Hover to see the current color.
-- **Right-click:** reapply, start with Windows, exit. Exiting leaves the lights as they are.
+- **Right-click:** see which lights were found, look for lights again, start with Windows, exit. Exiting leaves the lights as they are.
 
 ## What it controls
 
-| Lights | Controller | How |
-| --- | --- | --- |
-| 2 ARGB + 2 12V motherboard headers | ASUS Aura, USB `0B05:19AF` | HID |
-| Case fans | Corsair Lighting Node CORE, USB `1B1C:0C1A` | HID |
-| 2 sticks of Vengeance RGB Pro | SMBus `0x59`, `0x5B` | PawnIO driver, admin only |
+Almost everything [OpenRGB](https://openrgb.org/devices.html) does, using its drivers:
 
-Each controller has a built-in static-color mode. Photophore writes the color once and the
-hardware holds it, so nothing is streamed or polled. It sets the color again at sign-in, on
-resume from sleep, and when a controller is re-plugged.
+| Lights | Examples |
+| --- | --- |
+| Motherboards and ARGB headers | ASUS Aura, MSI Mystic Light, Gigabyte RGB Fusion, ASRock Polychrome, EVGA |
+| Memory | Corsair, G.Skill and other ENE-based RAM, Kingston Fury, HyperX, Crucial, Patriot Viper, T-Force |
+| Graphics cards | ASUS, MSI, Gigabyte, EVGA, Zotac, Palit, PNY, Galax, Sapphire, PowerColor, NVIDIA and Intel's own |
+| Fans, hubs and coolers | Corsair iCUE Link, Commander and Lighting Node, NZXT, Lian Li, Cooler Master, Thermaltake, EK, Nollie |
+| Keyboards, mice, headsets, mats | Razer, Logitech, Corsair, SteelSeries, HyperX, Roccat, Wooting, Ducky, Keychron, Redragon |
+| Laptops, monitors, cases, SSDs | Alienware, Lenovo Legion, ASUS ROG and TUF, MSI, HP Omen, LG, AOC, Seagate |
+| Network lights and LED strips | Govee, Nanoleaf, LIFX, WiZ, Yeelight, Kasa, Elgato, WLED (over E1.31 or DDP). [List them first](#network-lights-and-led-strips) |
 
-The schedule uses one timer, set for the next start or end time. For calls, Windows signals a change in
-its own record of microphone use (the one behind Settings > Privacy > Microphone). Photophore reads
-which app and when, never the audio.
+Not supported: Philips Hue (its libraries' licenses conflict with OpenRGB's), and anything OpenRGB
+doesn't support. Support varies by model, so a listed brand doesn't mean every product it makes.
+Lights that can only be one color are turned on, or off for black.
+
+Where a light has its own steady-color mode, Photophore writes the color once and the hardware holds it.
+A few devices, such as Corsair iCUE Link and many HyperX and Thermaltake products, forget the color unless
+the PC keeps talking to them. For those, and only those, a helper process stays running. Some devices save
+each color to their own memory, so for those it waits until you've settled on one.
+
+It sets the color again at sign-in, on resume from sleep, and when a USB device is plugged in. Finding
+lights can take several seconds, longer if a wireless keyboard or mouse is asleep. After that, changes are quick.
+
+### Network lights and LED strips
+
+These can't be detected, so list them in `%APPDATA%\Photophore\devices.json`, then right-click the squid and
+choose **Find lights and reapply**. The format is the same as in OpenRGB's settings file:
+
+```json
+{
+  "GoveeDevices":      { "devices": [ { "ip": "192.168.1.20" } ] },
+  "LIFXDevices":       { "devices": [ { "ip": "192.168.1.21", "name": "Desk lamp" } ] },
+  "PhilipsWizDevices": { "devices": [ { "ip": "192.168.1.22" } ] },
+  "NanoleafDevices":   { "devices": [ { "ip": "192.168.1.23", "port": 16021, "auth_token": "..." } ] },
+  "DDPDevices":        { "devices": [ { "name": "WLED strip", "ip": "192.168.1.24", "num_leds": 60 } ] },
+  "LEDStripDevices":   { "devices": [ { "name": "Arduino strip", "port": "COM3", "baud": 115200, "num_leds": 60 } ] }
+}
+```
+
+Also accepted: `YeelightDevices`, `KasaSmartDevices`, `ElgatoKeyLightDevices`, `ElgatoLightStripDevices`,
+`E131Devices`, `DMXDevices`, `EspurnaDevices`, `QMKOpenRGBDevices` and `QMKVialRGBDevices`.
 
 ## How it stays out of the way
 
-- The tray app runs unelevated and sleeps until you click it, the schedule is due, or microphone use changes.
-- RAM needs admin rights, so a small on-demand service (`PhotophoreRam`) does only that. It
-  accepts one 24-bit color, writes to the two DIMM addresses after checking they identify as
-  Corsair RGB memory, and exits.
+- The tray app runs unelevated and sleeps until you click it, the schedule is due, microphone use changes
+  or a USB device is plugged in. The schedule uses one timer, set for the next start or end time.
+- For calls, Windows signals a change in its own record of microphone use (the one behind Settings > Privacy >
+  Microphone). Photophore reads which app and when, never the audio.
+- OpenRGB's drivers live in a separate program, `PhotophoreDevices.exe`. It runs only to set a color, then
+  leaves, unless a light needs it to stay. If one driver crashes or gets stuck, it is left out and the rest carry on.
+- Memory, some motherboards and some SSDs need admin rights. An on-demand service (`PhotophoreRam`) sets
+  those and exits. All it accepts from other programs is one 24-bit color.
 - It takes the same system-wide locks as iCUE, HWiNFO and OpenRGB before using shared buses.
-- Don't run it alongside SignalRGB, which streams colors continuously and will overwrite it.
+- Don't run it alongside SignalRGB, OpenRGB effects or a vendor's lighting app, which will overwrite its color.
 
 ## Build and install
 
-Needs Visual Studio Build Tools (C++) and the [PawnIO](https://pawnio.eu/) driver.
+Needs Windows 10 or 11 (64-bit) and Visual Studio 2022 Build Tools (C++). Memory and motherboard lights also
+need the [PawnIO](https://pawnio.eu/) driver.
 
 ```
+git clone -c core.longpaths=true --recurse-submodules --shallow-submodules https://github.com/scumbly/Photophore
+cd Photophore
 .\build.cmd
 .\build\Photophore.exe --install
 ```
 
-`--install` copies the exe to `C:\Program Files\Photophore` and registers the service.
+The first build compiles OpenRGB's drivers, which takes a few minutes. Clone into a short path such as `C:\src`, because
+some of OpenRGB's file names are very long.
+
+`--install` copies the programs to `C:\Program Files\Photophore` and registers the service.
 Uninstall from Windows Settings > Apps. PawnIO is a separate entry there.
 
 Other build targets:
 
 - `.\build.cmd icon` redraws the app icon from `src/squid.cpp`.
 - `.\build.cmd test` builds a variant that watches a pretend microphone record, for simulating calls.
-- `.\build.cmd probe` builds a console tool that queries the controllers without changing them.
+- `.\build.cmd probe` builds a console tool that queries my own three controllers without changing them.
+- `devices\build.ps1 -Test`, from a Visual Studio prompt, builds a simulator that runs the drivers against
+  pretend devices. `devices/test/run.sh` runs them all.
+
+To see what the helper finds without changing any colors, run `build\PhotophoreDevices.exe --list --verbose`.
 
 ## Credits
 
-Device support is based on [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) by Adam Honse and its
-contributors, with some protocol details from the SignalRGB device plugins. `res/SmbusI801.bin` is the
-signed SMBus module from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules), used unmodified.
+Nearly all device support is [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB), by Adam Honse and its many
+contributors. Its drivers are compiled from the version pinned in `third_party/openrgb`, unmodified except for
+one fix that `devices/build.ps1` applies. USB access uses
+[HIDAPI](https://github.com/libusb/hidapi) and [libusb](https://libusb.info/). The signed `.bin` modules come from
+[PawnIO.Modules](https://github.com/namazso/PawnIO.Modules), unmodified. Some protocol details for my own
+controllers came from the SignalRGB device plugins.
 
 ## License
 
-[GPL-2.0-or-later](LICENSE), the same as OpenRGB, except `res/SmbusI801.bin`, which is under the
-[LGPL-2.1](res/SmbusI801-LICENSE.txt). Versions published before this change remain available under MIT.
+Photophore's own source is [GPL-2.0-or-later](LICENSE), like most of OpenRGB. Some OpenRGB drivers are
+GPL-2.0 only, so a built `PhotophoreDevices.exe` as a whole is GPL-2.0 only. The PawnIO modules and libusb are
+[LGPL-2.1](res/SmbusI801-LICENSE.txt). Versions published before the switch to the GPL remain available under MIT.
