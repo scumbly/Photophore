@@ -74,3 +74,7 @@ Protocol details come from [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB)
 SignalRGB device plugins. `res/SmbusI801.bin` is the signed SMBus module from
 [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules), used unmodified under the
 [LGPL-2.1](res/SmbusI801-LICENSE.txt).
+
+## License
+
+[MIT](LICENSE), except `res/SmbusI801.bin`, which is under the [LGPL-2.1](res/SmbusI801-LICENSE.txt).
