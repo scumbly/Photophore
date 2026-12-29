@@ -3,7 +3,7 @@
 One hex color for every RGB light on your PC. Black is off. A tiny Windows tray app that replaces SignalRGB
 if all you want is one steady color: native Win32, a few MB of memory, and no CPU use while idle.
 
-<img src="docs/screenshot.png" width="307" alt="The Photophore popup. It has a hex color box, a honeycomb color picker, an Off between schedule, a Discord call color and a status line.">
+<img src="docs/screenshot.png" width="296" alt="The Photophore popup. It has a hex color box, a honeycomb color picker, an Off between schedule, a Discord call color and a status line.">
 
 > [!NOTE]
 > The [device drivers](#what-it-controls) come from OpenRGB and cover well over 1,000 devices, but I only own
