@@ -359,7 +359,28 @@ static bool StatusText(wchar_t (&s)[160]) {           // returns true if it's a 
 
 static int g_beak = -1;                  // x of the pointer below the popup, in pixels; -1 for none
 static const int BEAK = 10;              // its height; the sides slope at 45 degrees
+static const int CORNER = 10;            // radius of its corners
 static const int W = 296, H = 492;       // popup size at 96 dpi
+
+// The popup's outline: a rounded rectangle, plus the pointer. Built one pixel row at a time, so
+// that the corners match each other and the pointer's edges are exact.
+static HRGN PopupShape() {
+    const int w = S(W), h = S(H), r = S(CORNER), t = S(BEAK);
+    HRGN shape = CreateRectRgn(0, r, w, h - r);
+    auto add = [&](int left, int y, int right) {
+        HRGN row = CreateRectRgn(left, y, right, y + 1);
+        CombineRgn(shape, shape, row, RGN_OR);
+        DeleteObject(row);
+    };
+    for (int i = 0; i < r; i++) {
+        double up = r - i - 0.5;
+        int in = (int)(r - sqrt(r * r - up * up) + 0.5);
+        add(in, i, w - in);
+        add(in, h - 1 - i, w - in);
+    }
+    for (int i = 0; g_beak >= 0 && i <= t; i++) add(g_beak - (t - i), h - 1 + i, g_beak + (t - i) + 1);
+    return shape;
+}
 
 static void Paint(HDC dst) {
     RECT rc;
@@ -388,15 +409,11 @@ static void Paint(HDC dst) {
         gp::RectF status((float)S(16), (float)S(450), (float)S(W - 32), (float)S(26));
         RoundRect(g, status, (float)S(6), BG, EDGE, 1);          // a hairline at any scale
     }
-    // Border, following the pointer if there is one.
-    int r = rc.right - 1, b = S(H) - 1, x = g_beak, t = S(BEAK);
-    POINT line[] = { { x + t, b }, { r, b }, { r, 0 }, { 0, 0 }, { 0, b }, { x - t, b }, { x, b + t }, { x + t, b } };
-    if (x < 0) line[0] = line[5] = line[6] = line[7] = { r, b };
-    HPEN edge = CreatePen(PS_SOLID, 1, EDGE);
-    HGDIOBJ oldPen = SelectObject(dc, edge);
-    Polyline(dc, line, ARRAYSIZE(line));
-    SelectObject(dc, oldPen);
+    HRGN shape = PopupShape();
+    HBRUSH edge = CreateSolidBrush(EDGE);
+    FrameRgn(dc, shape, edge, 1, 1);
     DeleteObject(edge);
+    DeleteObject(shape);
     SetBkMode(dc, TRANSPARENT);
     auto text = [&](HFONT f, COLORREF c, int x, int y, int w, int h, const wchar_t* t, UINT fmt) {
         SelectObject(dc, f);
@@ -517,17 +534,6 @@ static void PickFor(bool call) {
     InvalidateRect(g_wnd, nullptr, FALSE);
 }
 
-// The popup's outline: a rectangle, plus the pointer one pixel row at a time so its edges are exact.
-static void ShapeWindow(int w, int h) {
-    HRGN shape = CreateRectRgn(0, 0, w, h);
-    for (int i = 0, t = S(BEAK); g_beak >= 0 && i <= t; i++) {
-        HRGN row = CreateRectRgn(g_beak - (t - i), h - 1 + i, g_beak + (t - i) + 1, h + i);
-        CombineRgn(shape, shape, row, RGN_OR);
-        DeleteObject(row);
-    }
-    SetWindowRgn(g_wnd, shape, FALSE);       // the system owns it now
-}
-
 static void ShowPopup() {
     NOTIFYICONIDENTIFIER id = { sizeof id };
     id.hWnd = g_wnd;
@@ -555,12 +561,13 @@ static void ShowPopup() {
         int tip = IntersectRect(&both, &ic, &bar)
             ? (ic.top + ic.bottom - GetSystemMetricsForDpi(SM_CYSMICON, g_dpi)) / 2 - S(1) : bar.top;
         y = max(tip - beak - h + 1, mi.rcWork.top);
-        g_beak = min(max(mid - x, beak + S(8)), w - beak - S(8));
+        const int room = beak + S(CORNER + 2);
+        g_beak = min(max(mid - x, room), w - room);
     }
     SyncTimes();
     g_pickCall = false;
     SyncControls();
-    ShapeWindow(w, h);
+    SetWindowRgn(g_wnd, PopupShape(), FALSE);       // the system owns the region now
     h += g_beak < 0 ? 0 : beak;
 #ifdef PHOTOPHORE_TEST                       // don't take the keyboard from whoever is typing
     SetWindowPos(g_wnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
