@@ -10,4 +10,5 @@ enum { PN_PICKED = 1, PN_HOVER = 2 };            // HIWORD(wParam) of WM_COMMAND
 void RegisterPicker(HINSTANCE inst, COLORREF background);
 void PickerSelect(HWND h, COLORREF c);           // mark the swatch matching c, if any
 COLORREF PickerValue();                          // last picked color
+COLORREF PickerShown(COLORREF c);                // how c looks on screen: the outer ring is drawn brighter than it is
 bool PickerHover(COLORREF& c);                   // color under the mouse, if any

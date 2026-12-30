@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Build tool: renders the squid into res/photophore.ico ("build.cmd icon").
-#include "squid.h"
+// Build tool: renders the anglerfish into res/photophore.ico ("build.cmd icon").
+#include "angler.h"
 #include <stdio.h>
 #include <vector>
 
@@ -11,7 +11,7 @@ static std::vector<BYTE> Png(int px) {
     const gp::Color c[] = { { 255, 255, 154, 77 }, { 255, 226, 98, 66 }, { 255, 182, 40, 38 } };   // orange, terracotta, red
     const gp::REAL at[] = { 0, 0.5f, 1 };
     b.SetInterpolationColors(c, at, 3);
-    DrawSquid(g, 0, 0, (float)px, b);
+    DrawAngler(g, 0, 0, (float)px, b);
     const CLSID png = { 0x557CF406, 0x1A04, 0x11D3, { 0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E } };
     IStream* s = nullptr;
     CreateStreamOnHGlobal(nullptr, TRUE, &s);

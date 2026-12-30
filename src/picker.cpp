@@ -4,7 +4,7 @@
 #include <windowsx.h>
 #include <math.h>
 
-struct Cell { float x, y, r; COLORREF c; };       // centre and radius, 96-dpi units
+struct Cell { float x, y, r; COLORREF c, shown; };   // centre and radius, 96-dpi units; the color, and how it's drawn
 
 static const int kHex = 127, kCells = kHex + 8 + 7 + 2;
 static const int kRowLen[13] = { 7, 8, 9, 10, 11, 12, 13, 12, 11, 10, 9, 8, 7 };
@@ -34,17 +34,31 @@ static int g_sel = -1, g_hover = -1;
 static bool g_picking;                            // our own pick: keep the clicked swatch marked
 static COLORREF g_value, g_back;
 
+// Screens show very dark colors darker than LEDs do, so the outer ring is drawn a little brighter and more
+// saturated than it is. Only on screen: picking one still gives the color in the table.
+static COLORREF Lifted(COLORREF c) {
+    float v[3] = { (float)GetRValue(c), (float)GetGValue(c), (float)GetBValue(c) };
+    float hi = max(v[0], max(v[1], v[2])), lo = min(v[0], min(v[1], v[2]));
+    if (hi <= lo) return c;
+    float sat = 1 - lo / hi, more = 1 - (1 - sat) * 0.75f, bright = min(255.0f, hi * 1.4f);
+    for (float& x : v) x = bright * (1 - (1 - x / hi) * more / sat) + 0.5f;
+    return RGB((BYTE)v[0], (BYTE)v[1], (BYTE)v[2]);
+}
+
 static void BuildCells() {
     const float w = 20, r = w / 1.7320508f, pitch = r * 1.5f, mid = PICKER_W / 2.0f;
     int k = 0;
-    auto row = [&](int n, float y) { for (int i = 0; i < n; i++) g_cell[k++] = { mid + (i - (n - 1) / 2.0f) * w, y, r, 0 }; };
+    auto row = [&](int n, float y) { for (int i = 0; i < n; i++) g_cell[k++] = { mid + (i - (n - 1) / 2.0f) * w, y, r, 0, 0 }; };
     for (int i = 0; i < 13; i++) row(kRowLen[i], r + 4 + i * pitch);
     float grey = r + 4 + 13 * pitch + 14;
     row(8, grey);
     row(7, grey + pitch);
-    g_cell[k++] = { 23, grey + pitch / 2, 19, 0 };
-    g_cell[k++] = { PICKER_W - 23.0f, grey + pitch / 2, 19, 0 };
-    for (int i = 0; i < kCells; i++) g_cell[i].c = RGB(kColors[i] >> 16, kColors[i] >> 8 & 0xFF, kColors[i] & 0xFF);
+    g_cell[k++] = { 23, grey + pitch / 2, 19, 0, 0 };
+    g_cell[k++] = { PICKER_W - 23.0f, grey + pitch / 2, 19, 0, 0 };
+    for (int i = 0; i < kCells; i++) g_cell[i].shown = g_cell[i].c = RGB(kColors[i] >> 16, kColors[i] >> 8 & 0xFF, kColors[i] & 0xFF);
+    for (int i = 0, k0 = 0; i < 13; k0 += kRowLen[i++])
+        for (int j = 0; j < kRowLen[i]; j++)
+            if (i == 0 || i == 12 || j == 0 || j == kRowLen[i] - 1) g_cell[k0 + j].shown = Lifted(g_cell[k0 + j].c);
 }
 
 static float Scale(HWND h) { return GetDpiForWindow(h) / 96.0f; }
@@ -85,7 +99,7 @@ static void Paint(HWND h, HDC dst) {
         gp::SolidBrush black(gp::Color(255, 0, 0, 0));
         for (int i = 0; i < kCells - 2; i++) { Hexagon(p, g_cell[i], 3); g.FillPolygon(&black, p, 6); }
         for (const Cell& c : g_cell) {
-            gp::SolidBrush b(color(c.c));
+            gp::SolidBrush b(color(c.shown));
             Hexagon(p, c, -0.4f);
             g.FillPolygon(&b, p, 6);
         }
@@ -203,6 +217,10 @@ void PickerSelect(HWND h, COLORREF c) {
     g_sel = -1;
     for (int i = 0; i < kCells && g_sel < 0; i++) if (g_cell[i].c == c) g_sel = i;
     InvalidateRect(h, nullptr, FALSE);
+}
+COLORREF PickerShown(COLORREF c) {
+    for (const Cell& cell : g_cell) if (cell.c == c) return cell.shown;
+    return c;
 }
 COLORREF PickerValue() { return g_value; }
 bool PickerHover(COLORREF& c) {

@@ -11,7 +11,7 @@ if "%1"=="probe" (
   exit /b 0
 )
 if "%1"=="icon" (
-  cl %CF% src\makeicon.cpp src\squid.cpp /Febuild\makeicon.exe %LF% gdiplus.lib gdi32.lib user32.lib ole32.lib || exit /b 1
+  cl %CF% src\makeicon.cpp src\angler.cpp /Febuild\makeicon.exe %LF% gdiplus.lib gdi32.lib user32.lib ole32.lib || exit /b 1
   build\makeicon.exe res\photophore.ico
   exit /b
 )
@@ -28,4 +28,4 @@ rem The installer only accepts these exact files.
 powershell -NoProfile -Command "'PhotophoreDevices.exe','SmbusI801.bin','SmbusPIIX4.bin','SmbusNCT6793.bin','SmbusIntelSkylakeIMC.bin','LpcIO.bin','LedsValve.bin' | ForEach-Object { $h = (Get-FileHash -Algorithm SHA256 -LiteralPath ('build\' + $_) -ErrorAction Stop).Hash; '{ L\"' + $_ + '\", { ' + (($h -split '(..)' -ne '' | ForEach-Object { '0x' + $_ }) -join ', ') + ' } },' } | Set-Content -Encoding ascii build\companions.h" || exit /b 1
 :app
 rc /nologo /fobuild\photophore.res src\photophore.rc || exit /b 1
-cl %CF% src\main.cpp src\picker.cpp src\calls.cpp src\squid.cpp src\setup.cpp src\lights.cpp src\devices.cpp build\photophore.res /Febuild\%OUT%.exe %LF% /SUBSYSTEM:WINDOWS cfgmgr32.lib hid.lib advapi32.lib user32.lib gdi32.lib gdiplus.lib shell32.lib shlwapi.lib ole32.lib bcrypt.lib || exit /b 1
+cl %CF% src\main.cpp src\picker.cpp src\calls.cpp src\angler.cpp src\setup.cpp src\lights.cpp src\devices.cpp build\photophore.res /Febuild\%OUT%.exe %LF% /SUBSYSTEM:WINDOWS cfgmgr32.lib hid.lib advapi32.lib user32.lib gdi32.lib gdiplus.lib shell32.lib shlwapi.lib ole32.lib bcrypt.lib || exit /b 1

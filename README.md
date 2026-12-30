@@ -16,7 +16,7 @@ A tiny Windows tray app that replaces SignalRGB if all you want is one steady co
 - **Off between:** tick it to turn the lights off every day between two times, e.g. 8:00 PM and 11:00 AM.
   Type a time (`8pm`, `8:30 PM`, `20:00`) and press Enter or click away. The lights stay off for
   all of that time. If you pick a color during it, that's the color they come back in when it ends.
-- **In Discord calls:** tick it to use a second color while the Discord desktop app is using the microphone.
+- **While on Discord calls:** tick it to use a second color while the Discord desktop app is using the microphone.
   To choose the color, click its field, then the honeycomb, or type a hex color. It switches about 2
   seconds after a call starts or ends. During the off hours, calls stay dark too.
 - **Popup:** its controls take on the selected color. Text flips between black and white for contrast.
@@ -52,7 +52,7 @@ lights can take several seconds, longer if a wireless keyboard or mouse is aslee
 
 ### Network lights and LED strips
 
-These can't be detected, so list them in `%APPDATA%\Photophore\devices.json`, then right-click the squid and
+These can't be detected, so list them in `%APPDATA%\Photophore\devices.json`, then right-click the anglerfish and
 choose **Find lights and reapply**. The format is the same as in OpenRGB's settings file:
 
 ```json
@@ -94,7 +94,7 @@ Also accepted: `YeelightDevices`, `KasaSmartDevices`, `ElgatoKeyLightDevices`, `
 ## Install
 
 Download `Photophore-<version>.zip` from the [latest release](https://github.com/scumbly/Photophore/releases/latest),
-extract it, and run `Install.cmd`. Afterwards it's in the Start menu, and the squid is next to the clock.
+extract it, and run `Install.cmd`. Afterwards it's in the Start menu, and the anglerfish is next to the clock.
 
 Needs Windows 10 or 11 (64-bit). Memory and motherboard lights also need the [PawnIO](https://pawnio.eu/) driver.
 The programs aren't signed, so Windows shows an unknown publisher and may warn you first. Uninstall from Windows
@@ -118,7 +118,7 @@ some of OpenRGB's file names are very long.
 
 Other build targets:
 
-- `.\build.cmd icon` redraws the app icon from `src/squid.cpp`.
+- `.\build.cmd icon` redraws the app icon from `src/angler.cpp`.
 - `.\build.cmd test` builds a variant with pretend lights and a pretend microphone record, for testing.
 - `.\build.cmd probe` builds a console tool that queries my own three controllers without changing them.
 - `.\package.ps1` packs the finished build and its source into the two zips on the releases page.

@@ -17,7 +17,7 @@
 #include <wctype.h>
 #include <math.h>
 #include "gdip.h"
-#include "squid.h"
+#include "angler.h"
 #include "picker.h"
 #include "lights.h"
 #include "devices.h"
@@ -231,7 +231,7 @@ static void RoundRect(gp::Graphics& g, gp::RectF r, float rad, COLORREF fill, CO
 
 // The popup's indicator light: a glossy lamp in the color the lights are showing, dark when off.
 static void DrawLamp(gp::Graphics& g, float cx, float cy, float r) {
-    COLORREF c = Now();
+    COLORREF c = PickerShown(Now());
     auto disc = [&](float radius) { return gp::RectF(cx - radius, cy - radius, radius * 2, radius * 2); };
     auto radial = [&](float radius, gp::Color center, gp::Color rim, float solid) {
         gp::GraphicsPath path;
@@ -259,7 +259,7 @@ static HICON MakeTrayIcon(int px, bool black) {
     GdiPlus gpInit;
     gp::Bitmap bmp(px, px, PixelFormat32bppARGB);
     gp::Graphics g(&bmp);
-    DrawSquid(g, 0, 0, (float)px, gp::SolidBrush(black ? gp::Color(255, 0, 0, 0) : gp::Color(255, 255, 255, 255)));
+    DrawAngler(g, 0, 0, (float)px, gp::SolidBrush(black ? gp::Color(255, 0, 0, 0) : gp::Color(255, 255, 255, 255)));
     HICON h = nullptr;
     bmp.GetHICON(&h);
     return h;
@@ -328,7 +328,7 @@ static bool StatusText(wchar_t (&s)[160]) {           // returns true if it's a 
     COLORREF hover;
     if (PickerHover(hover)) { swprintf_s(s, L"#%06lX", ToHex(hover)); return false; }
     if (g_badHex) { wcscpy_s(s, L"Enter a hex color like FF8800"); return true; }
-    if (g_pickCall) { wcscpy_s(s, L"Click a color to use in Discord calls"); return false; }
+    if (g_pickCall) { wcscpy_s(s, L"Click a color to use on Discord calls"); return false; }
     if (g_badTime) { wcscpy_s(s, L"Enter a time like 8:00 PM"); return true; }
     if (g_busy[LANE_BUILTIN] & ~PART_SAVE) { wcscpy_s(s, L"Updating lights…"); return false; }
     if (g_haveResult) {
@@ -405,7 +405,7 @@ static void Paint(HDC dst) {
         frame(g_toEdit, g_badTime == ID_TO, 206, 380, 74, 28);
         frame(g_callEdit, g_badHex == ID_CALLHEX, 186, 414, 94, 28);
         gp::RectF swatch((float)S(195), (float)S(421), (float)S(14), (float)S(14));
-        RoundRect(g, swatch, (float)S(4), g_callColor, VisibleOnPopup(g_callColor), (float)S(1));
+        RoundRect(g, swatch, (float)S(4), PickerShown(g_callColor), VisibleOnPopup(g_callColor), (float)S(1));
         gp::RectF status((float)S(16), (float)S(450), (float)S(W - 32), (float)S(26));
         RoundRect(g, status, (float)S(6), BG, EDGE, 1);          // a hairline at any scale
     }
@@ -444,7 +444,7 @@ static void DrawCheckbox(const DRAWITEMSTRUCT* di) {
     DeleteObject(bg);
     bool down = di->itemState & ODS_SELECTED, focus = (di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT);
     bool call = di->CtlID == ID_CALL, on = call ? g_callOn : g_sched;
-    COLORREF tint = call ? g_callColor : g_color, fill = on ? tint : FIELD;
+    COLORREF tint = PickerShown(call ? g_callColor : g_color), fill = on ? tint : FIELD;
     {
         GdiPlus gpInit;
         gp::Graphics g(di->hDC);
@@ -463,7 +463,7 @@ static void DrawCheckbox(const DRAWITEMSTRUCT* di) {
     SetTextColor(di->hDC, on ? TEXT_HI : TEXT_LO);
     HGDIOBJ of = SelectObject(di->hDC, g_font);
     rc.left = S(26);
-    DrawTextW(di->hDC, call ? L"In Discord calls" : L"Off between", -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(di->hDC, call ? L"While on Discord calls" : L"Off between", -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     SelectObject(di->hDC, of);
 }
 
@@ -491,7 +491,7 @@ static void Layout(int dpi) {
     MoveWindow(g_fromEdit, S(116), S(386), S(66), S(17), FALSE);
     MoveWindow(g_toEdit, S(210), S(386), S(66), S(17), FALSE);
     SendMessageW(g_callEdit, WM_SETFONT, (WPARAM)g_font, FALSE);
-    MoveWindow(g_callBtn, S(12), S(413), S(124), S(30), FALSE);
+    MoveWindow(g_callBtn, S(12), S(413), S(172), S(30), FALSE);
     MoveWindow(g_callEdit, S(216), S(420), S(58), S(17), FALSE);
 }
 
@@ -556,7 +556,7 @@ static void ShowPopup() {
     g_beak = -1;
     GetWindowRect(FindWindowW(L"Shell_TrayWnd", nullptr), &bar);
     if (found && bar.right - bar.left > bar.bottom - bar.top && bar.top > (mi.rcMonitor.top + mi.rcMonitor.bottom) / 2) {
-        // The tip stops just above the squid. An icon in the overflow box disappears when that
+        // The tip stops just above the tray icon. An icon in the overflow box disappears when that
         // closes, so there the tip rests on the taskbar instead.
         int tip = IntersectRect(&both, &ic, &bar)
             ? (ic.top + ic.bottom - GetSystemMetricsForDpi(SM_CYSMICON, g_dpi)) / 2 - S(1) : bar.top;
